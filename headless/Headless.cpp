@@ -762,6 +762,10 @@ static bool RunAutoTest(GraphicsContext *graphicsContext, CoreParameter &corePar
 	// that had something new to present, which is what the app's FPS counter shows.
 	std::vector<int> pageFlipsPerSecond;
 	double statsStart = -1.0;
+	// Wall time when the stats started and when the last whole emulated second ended, so the speed of
+	// just those seconds can be printed without boot, state load or the partial second at the end.
+	double statsWallStart = 0.0;
+	double statsWallLast = 0.0;
 	int statsLastFlips = 0;
 	int statsLastPageFlips = 0;
 	std::vector<std::pair<double, Path>> screenshotsAt = opt.screenshotsAt;
@@ -827,10 +831,13 @@ static bool RunAutoTest(GraphicsContext *graphicsContext, CoreParameter &corePar
 		if (opt.frameStats && !g_stateLoadPending) {
 			if (statsStart < 0.0) {
 				statsStart = emulatedElapsed;
+				statsWallStart = time_now_d();
+				statsWallLast = statsWallStart;
 				statsLastFlips = gpuStats.totals.numFlips;
 				statsLastPageFlips = __DisplayGetFramebufChanges();
 			} else if (emulatedElapsed - statsStart >= flipsPerSecond.size() + 1.0) {
 				flipsPerSecond.push_back(gpuStats.totals.numFlips - statsLastFlips);
+				statsWallLast = time_now_d();
 				statsLastFlips = gpuStats.totals.numFlips;
 				pageFlipsPerSecond.push_back(__DisplayGetFramebufChanges() - statsLastPageFlips);
 				statsLastPageFlips = __DisplayGetFramebufChanges();
@@ -999,6 +1006,11 @@ static bool RunAutoTest(GraphicsContext *graphicsContext, CoreParameter &corePar
 			pagePerSecond += StringFromFormat(" %d", flips);
 		}
 		fprintf(stderr, "Frame stats: %d switches to a different framebuffer, per second:%s\n", pageTotal, pagePerSecond.c_str());
+		if (!flipsPerSecond.empty()) {
+			const double wall = statsWallLast - statsWallStart;
+			fprintf(stderr, "Frame stats: %d emulated seconds took %.3fs of wall time from the load, %.3fx PSP speed\n",
+				(int)flipsPerSecond.size(), wall, wall > 0.0 ? flipsPerSecond.size() / wall : 0.0);
+		}
 		if (g_Config.bForceLagSync) {
 			LagSyncStats lagSync;
 			__DisplayGetLagSyncStats(&lagSync);
