@@ -1,0 +1,319 @@
+diff --git a/Common/GPU/Vulkan/VulkanFrameData.cpp b/Common/GPU/Vulkan/VulkanFrameData.cpp
+index 103604abd8..150d7a72f7 100644
+--- a/Common/GPU/Vulkan/VulkanFrameData.cpp
++++ b/Common/GPU/Vulkan/VulkanFrameData.cpp
+@@ -3,6 +3,145 @@
+ #include "VulkanFrameData.h"
+ #include "Common/Log.h"
+ #include "Common/StringUtils.h"
++#include "Common/TimeUtil.h"
++
++#include <cstdio>
++#include <cstdlib>
++
++#if defined(__linux__) && !defined(__ANDROID__) && defined(VK_USE_PLATFORM_DISPLAY_KHR)
++#include <fcntl.h>
++#include <linux/fb.h>
++#include <sys/ioctl.h>
++#include <unistd.h>
++#define FB_SCANOUT_WAIT 1
++
++// The PowerVR VK_KHR_display WSI on the Allwinner A133 handhelds (TrimUI Smart Pro / Brick, ...) presents by
++// panning /dev/fb0 between its two swapchain images, and vkAcquireNextImageKHR never blocks: it hands back
++// the image the panel is still scanning out while the flip to the image just presented is pending. Drawing
++// into it then tears, and fast camera motion visibly stutters (GL doesn't, EGL waits for the flip). So
++// before we draw into an acquired image, wait until the panel shows the image presented before it.
++//
++// Which fb0 offset an image lives at isn't fixed (it differs between swapchains), so it's learned from the
++// flips: after presenting image P, the next pan offset the panel moves to is P's.
++class FbScanoutWait {
++public:
++	FbScanoutWait() {
++		if (getenv("PPSSPP_NO_FB_SCANOUT_WAIT"))
++			return;
++		fd_ = open("/dev/fb0", O_RDONLY | O_CLOEXEC);
++		if (fd_ < 0)
++			return;
++		struct fb_var_screeninfo v{};
++		if (ioctl(fd_, FBIOGET_VSCREENINFO, &v) != 0 || v.yres == 0 || v.yres_virtual < 2 * v.yres) {
++			close(fd_);
++			fd_ = -1;
++			return;
++		}
++		yres_ = v.yres;
++		INFO_LOG(Log::G3D, "VK_KHR_display: waiting for fb0 scanout to leave an image before drawing into it (%ux%u, virtual height %u)", v.xres, v.yres, v.yres_virtual);
++	}
++	~FbScanoutWait() {
++		if (fd_ >= 0)
++			close(fd_);
++	}
++	// Call after presenting swapchain image `index`.
++	void Presented(uint32_t index) {
++		lastPresented_ = index;
++	}
++
++	// Call after acquiring swapchain image `index`, before drawing into it. Returns how long we waited, in seconds.
++	double Wait(uint32_t index) {
++		if (fd_ < 0 || lastPresented_ == UINT32_MAX || lastPresented_ == index || index >= MAX_IMAGES || lastPresented_ >= MAX_IMAGES)
++			return 0.0;
++		const uint32_t prev = lastPresented_;
++		const double start = time_now_d();
++		uint32_t pan0;
++		if (!ReadPan(&pan0))
++			return 0.0;
++
++		if (offsetKnown_[prev]) {
++			// Wait for the previous present to reach the panel.
++			uint32_t pan = pan0;
++			bool timedOut = false;
++			while (pan != offset_[prev]) {
++				if (time_now_d() - start > TIMEOUT) {
++					// The layout changed (new swapchain?). Learn it again.
++					offsetKnown_[0] = offsetKnown_[1] = offsetKnown_[2] = false;
++					timedOut = true;
++					TimedOut();
++					break;
++				}
++				usleep(250);
++				if (!ReadPan(&pan))
++					break;
++			}
++			DebugLog(index, prev, pan0, pan, timedOut ? "timeout" : "known", start);
++			return time_now_d() - start;
++		}
++
++		// Layout unknown: the next flip, if any, is to the previous present.
++		uint32_t pan = pan0;
++		while (pan == pan0 && time_now_d() - start < TIMEOUT) {
++			usleep(250);
++			if (!ReadPan(&pan))
++				return time_now_d() - start;
++		}
++		// No flip within the timeout means it had already happened.
++		offset_[prev] = pan;
++		offsetKnown_[prev] = true;
++		INFO_LOG(Log::G3D, "VK_KHR_display: swapchain image %u scans out at fb0 y offset %u", prev, pan);
++		DebugLog(index, prev, pan0, pan, "learn", start);
++		return time_now_d() - start;
++	}
++
++	// PPSSPP_SCANOUT_LOG=FILE: per acquire, the acquired and previously presented image, the pan offset
++	// before and after the wait, the path taken, and ms waited.
++	void DebugLog(uint32_t index, uint32_t prev, uint32_t pan0, uint32_t pan, const char *what, double start) {
++		if (!logChecked_) {
++			logChecked_ = true;
++			const char *path = getenv("PPSSPP_SCANOUT_LOG");
++			if (path && *path)
++				log_ = fopen(path, "w");
++		}
++		if (log_)
++			fprintf(log_, "acq %u prev %u pan %u->%u %s %.2f\n", index, prev, pan0, pan, what, (time_now_d() - start) * 1000.0);
++	}
++
++private:
++	static constexpr int MAX_IMAGES = 3;
++	// Over two refreshes at 50 Hz, should the panel never flip.
++	static constexpr double TIMEOUT = 0.045;
++
++	bool ReadPan(uint32_t *pan) {
++		struct fb_var_screeninfo v{};
++		if (ioctl(fd_, FBIOGET_VSCREENINFO, &v) != 0)
++			return false;
++		*pan = v.yoffset;
++		return true;
++	}
++	void TimedOut() {
++		if (++timeouts_ == 20) {
++			WARN_LOG(Log::G3D, "VK_KHR_display: the panel doesn't follow our presents on fb0 - disabling the scanout wait");
++			close(fd_);
++			fd_ = -1;
++		}
++	}
++
++	int fd_ = -1;
++	uint32_t yres_ = 0;
++	int timeouts_ = 0;
++	uint32_t lastPresented_ = UINT32_MAX;
++	uint32_t offset_[MAX_IMAGES]{};
++	bool offsetKnown_[MAX_IMAGES]{};
++	FILE *log_ = nullptr;
++	bool logChecked_ = false;
++};
++
++static FbScanoutWait &GetFbScanoutWait() {
++	static FbScanoutWait wait;
++	return wait;
++}
++#endif
+ 
+ #if 0 // def _DEBUG
+ #define VLOG(...) NOTICE_LOG(Log::G3D, __VA_ARGS__)
+@@ -82,7 +221,29 @@ void FrameData::AcquireNextImage(VulkanContext *vulkan) {
+ 		res = presentation->AcquireNextImage(vulkan, acquireSemaphore, &curSwapchainImage);
+ 	} else {
+ 		// Get the index of the next available swapchain image, and a semaphore to block command buffer execution on.
++		const double acquireStart = time_now_d();
+ 		res = vkAcquireNextImageKHR(vulkan->GetDevice(), vulkan->GetSwapchain(), UINT64_MAX, acquireSemaphore, (VkFence)VK_NULL_HANDLE, &curSwapchainImage);
++#ifdef FB_SCANOUT_WAIT
++		if ((res == VK_SUCCESS || res == VK_SUBOPTIMAL_KHR) && vulkan->GetWindowSystem() == WINDOWSYSTEM_DISPLAY) {
++			GetFbScanoutWait().Wait(curSwapchainImage);
++		}
++#endif
++		// PPSSPP_ACQUIRE_LOG=FILE: per acquire, ms since the previous acquire returned and ms it blocked.
++		// The block time includes the scanout wait above.
++		static FILE *acquireLog = nullptr;
++		static bool acquireLogChecked = false;
++		static double lastAcquire = 0.0;
++		if (!acquireLogChecked) {
++			acquireLogChecked = true;
++			const char *path = getenv("PPSSPP_ACQUIRE_LOG");
++			if (path && *path)
++				acquireLog = fopen(path, "w");
++		}
++		if (acquireLog) {
++			const double t = time_now_d();
++			fprintf(acquireLog, "%.2f %.2f %u\n", (t - lastAcquire) * 1000.0, (t - acquireStart) * 1000.0, curSwapchainImage);
++			lastAcquire = t;
++		}
+ 	}
+ 	switch (res) {
+ 	case VK_SUCCESS:
+@@ -147,7 +308,19 @@ VkResult FrameData::QueuePresent(VulkanContext *vulkan, FrameDataShared &shared)
+ 		}
+ 	}
+ 
+-	return vkQueuePresentKHR(vulkan->GetGraphicsQueue(), &present);
++#ifdef FB_SCANOUT_WAIT
++	// Experiment: does the PowerVR display WSI flip before the frame's rendering is done (ignoring the
++	// wait semaphore)? PPSSPP_PRESENT_WAIT_IDLE=1 waits for the GPU before presenting.
++	static const bool waitIdleBeforePresent = getenv("PPSSPP_PRESENT_WAIT_IDLE") != nullptr;
++	if (waitIdleBeforePresent && vulkan->GetWindowSystem() == WINDOWSYSTEM_DISPLAY)
++		vkQueueWaitIdle(vulkan->GetGraphicsQueue());
++#endif
++	VkResult res = vkQueuePresentKHR(vulkan->GetGraphicsQueue(), &present);
++#ifdef FB_SCANOUT_WAIT
++	if (vulkan->GetWindowSystem() == WINDOWSYSTEM_DISPLAY && (res == VK_SUCCESS || res == VK_SUBOPTIMAL_KHR))
++		GetFbScanoutWait().Presented(curSwapchainImage);
++#endif
++	return res;
+ }
+ 
+ bool FrameData::AcquireExtraSwapchain(VulkanContext *vulkan, VKRSwapchain *swapchain) {
+diff --git a/Common/GPU/Vulkan/VulkanRenderManager.cpp b/Common/GPU/Vulkan/VulkanRenderManager.cpp
+index b297de1b8e..9f3ffeab4f 100644
+--- a/Common/GPU/Vulkan/VulkanRenderManager.cpp
++++ b/Common/GPU/Vulkan/VulkanRenderManager.cpp
+@@ -1,5 +1,7 @@
+ #include <algorithm>
+ #include <cstdint>
++#include <cstdio>
++#include <cstdlib>
+ 
+ #include <map>
+ #include <sstream>
+@@ -1959,8 +1961,26 @@ void VulkanRenderManager::Run(VKRRenderThreadTask &task) {
+ 	if (task.runType == VKRRunType::PRESENT) {
+ 		PROFILE_THIS_SCOPE("vk_present");
+ 		if (!frameData.skipSwap) {
++			const double presentStart = time_now_d();
+ 			VkResult res = frameData.QueuePresent(vulkan_, frameDataShared_);
+ 			frameTimeHistory_[frameData.frameId].queuePresent = time_now_d();
++			{
++				// PPSSPP_PRESENT_LOG=FILE: per present, ms since the previous one and ms the call blocked.
++				static FILE *presentLog = nullptr;
++				static bool presentLogChecked = false;
++				static double lastPresent = 0.0;
++				if (!presentLogChecked) {
++					presentLogChecked = true;
++					const char *path = getenv("PPSSPP_PRESENT_LOG");
++					if (path && *path)
++						presentLog = fopen(path, "w");
++				}
++				if (presentLog) {
++					const double t = frameTimeHistory_[frameData.frameId].queuePresent;
++					fprintf(presentLog, "%.2f %.2f\n", (t - lastPresent) * 1000.0, (t - presentStart) * 1000.0);
++					lastPresent = t;
++				}
++			}
+ 			if (res == VK_ERROR_OUT_OF_DATE_KHR) {
+ 				// We clearly didn't get this in vkAcquireNextImageKHR because of the skipSwap check above.
+ 				// Do the increment.
+diff --git a/SDL/SDLGLGraphicsContext.cpp b/SDL/SDLGLGraphicsContext.cpp
+index f841ac2dae..976826b48a 100644
+--- a/SDL/SDLGLGraphicsContext.cpp
++++ b/SDL/SDLGLGraphicsContext.cpp
+@@ -9,6 +9,7 @@
+ #include "Common/System/System.h"
+ #include "Common/System/Display.h"
+ #include "Common/StringUtils.h"
++#include "Common/TimeUtil.h"
+ #include "Core/Config.h"
+ #include "Core/ConfigValues.h"
+ #include "Core/System.h"
+@@ -506,7 +507,25 @@ bool SDLGLGraphicsContext::InitSurface(WindowSystem winsys, void *data1, void *d
+ 		else
+ 			SDL_GL_SwapWindow(window_);
+ #else
++		const double swapStart = time_now_d();
+ 		SDL_GL_SwapWindow(window_);
++		{
++			// PPSSPP_PRESENT_LOG=FILE: per swap, ms since the previous one and ms the call blocked.
++			static FILE *presentLog = nullptr;
++			static bool presentLogChecked = false;
++			static double lastSwap = 0.0;
++			if (!presentLogChecked) {
++				presentLogChecked = true;
++				const char *path = getenv("PPSSPP_PRESENT_LOG");
++				if (path && *path)
++					presentLog = fopen(path, "w");
++			}
++			if (presentLog) {
++				const double t = time_now_d();
++				fprintf(presentLog, "%.2f %.2f\n", (t - lastSwap) * 1000.0, (t - swapStart) * 1000.0);
++				lastSwap = t;
++			}
++		}
+ #endif
+ 	});
+ 	renderManager_->SetSwapIntervalFunction([&](int interval) {
+diff --git a/SDL/SDLMain.cpp b/SDL/SDLMain.cpp
+index 71f69938e1..c845fd7ea5 100644
+--- a/SDL/SDLMain.cpp
++++ b/SDL/SDLMain.cpp
+@@ -74,6 +74,7 @@ SDLJoystick *joystick = NULL;
+ #include "Core/Core.h"
+ #include "Core/Config.h"
+ #ifdef PPSSPP_HANDHELD_SIGNALS
++#include "Core/HW/Display.h"
+ #include "Core/SaveState.h"
+ #include "Core/ELF/ParamSFO.h"
+ #endif
+@@ -160,6 +161,28 @@ static void ProcessHandheldSignals() {
+ 		g_sigPauseMenu = 0;
+ 		System_PostUIMessage(UIMessage::REQUEST_GAME_PAUSE);
+ 	}
++
++	// PPSSPP_STATS_LOG=FILE: once a second while in game, append "t speed% fps" - for measuring
++	// performance on the device without an overlay or a screenshot.
++	static FILE *statsFile = nullptr;
++	static bool statsChecked = false;
++	static double nextStats = 0.0;
++	if (!statsChecked) {
++		statsChecked = true;
++		const char *path = getenv("PPSSPP_STATS_LOG");
++		if (path && *path)
++			statsFile = fopen(path, "w");
++	}
++	if (statsFile && GetUIState() == UISTATE_INGAME) {
++		const double now = time_now_d();
++		if (now >= nextStats) {
++			nextStats = now + 1.0;
++			float vps, fps, actualFps;
++			__DisplayGetFPS(&vps, &fps, &actualFps);
++			fprintf(statsFile, "%.1f %.1f %.1f %.1f\n", now, vps / 59.94f * 100.0f, actualFps, fps);
++			fflush(statsFile);
++		}
++	}
+ }
+ #endif
+ 

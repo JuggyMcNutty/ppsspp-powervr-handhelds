@@ -1,0 +1,193 @@
+diff --git a/Core/MIPS/IR/IRNativeCommon.cpp b/Core/MIPS/IR/IRNativeCommon.cpp
+index 322f0d1861..abcf863192 100644
+--- a/Core/MIPS/IR/IRNativeCommon.cpp
++++ b/Core/MIPS/IR/IRNativeCommon.cpp
+@@ -17,6 +17,7 @@
+ 
+ #include <atomic>
+ #include <climits>
++#include <cstdlib>
+ #include <thread>
+ #include <algorithm>
+ #include "Common/File/FileUtil.h"
+@@ -656,6 +657,15 @@ void IRNativeJit::CollectProfileSamples() {
+ 		const int offset = backend_->OffsetFromCodePtr((const u8 *)s.pc);
+ 		if (offset < 0) {
+ 			hostProfile_[s.pc]++;
++			if (getenv("PPSSPP_JIT_PROFILE_CHAINS")) {
++				std::string key = StringFromFormat("%llx", (unsigned long long)s.pc);
++				for (uintptr_t r : s.chain) {
++					if (!r)
++						break;
++					key += StringFromFormat(" %llx", (unsigned long long)r);
++				}
++				hostChains_[key]++;
++			}
+ 			continue;
+ 		}
+ 		const int blockNum = FindBlockByCodeOffset(offset);
+@@ -784,8 +794,19 @@ void IRNativeJit::WriteProfileReport() {
+ 	for (const auto &it : fixedCodeByLabel_)
+ 		fprintf(f, "  %5.1f%% %s\n", 100.0 * it.second / total, it.first.c_str());
+ 	fprintf(f, "Outside JIT code:\n");
+-	for (int i = 0; i < (int)functions.size() && i < 30; ++i)
++	for (int i = 0; i < (int)functions.size() && i < 400; ++i)
+ 		fprintf(f, "  %5.1f%% %s\n", 100.0 * functions[i].first / total, functions[i].second.c_str());
++	if (!hostChains_.empty()) {
++		// Raw: count, then pc and return addresses, for trimui/devtools/jitprof_symbolize.py --chains.
++		std::vector<std::pair<int64_t, std::string>> chains;
++		for (const auto &it : hostChains_)
++			chains.emplace_back(it.second, it.first);
++		std::sort(chains.begin(), chains.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
++		fprintf(f, "Host chains (executable base %llx):\n", (unsigned long long)JitProfiler::ExecutableBase());
++		for (int i = 0; i < (int)chains.size() && i < 3000; ++i)
++			fprintf(f, "  %lld %s\n", (long long)chains[i].first, chains[i].second.c_str());
++		hostChains_.clear();
++	}
+ 	fprintf(f, "\nBlocks:\n");
+ 	for (int rank = 0; rank < (int)hot.size() && rank < 30; ++rank) {
+ 		const int blockNum = hot[rank];
+diff --git a/Core/MIPS/IR/IRNativeCommon.h b/Core/MIPS/IR/IRNativeCommon.h
+index 185592a0a2..ca681f7949 100644
+--- a/Core/MIPS/IR/IRNativeCommon.h
++++ b/Core/MIPS/IR/IRNativeCommon.h
+@@ -274,6 +274,8 @@ class IRNativeJit : public IRJit {
+ 	};
+ 	std::unordered_map<int, BlockProfile> blockProfiles_;
+ 	std::unordered_map<uintptr_t, int64_t> hostProfile_;
++	// PPSSPP_JIT_PROFILE_CHAINS: host samples by pc + frame-pointer chain (measurement only).
++	std::unordered_map<std::string, int64_t> hostChains_;
+ 	// Sorted by ptr. Samples by label, split by whether a block was charged for them.
+ 	std::vector<IRNativeFixedCodeLabel> fixedLabels_;
+ 	std::map<std::string, int64_t> fixedCodeByLabel_;
+diff --git a/Core/MIPS/JitCommon/JitProfiler.cpp b/Core/MIPS/JitCommon/JitProfiler.cpp
+index 9be6f6cfc1..fe254ec258 100644
+--- a/Core/MIPS/JitCommon/JitProfiler.cpp
++++ b/Core/MIPS/JitCommon/JitProfiler.cpp
+@@ -36,6 +36,8 @@
+ #elif defined(JIT_PROFILER_SIGNALS)
+ #include <csignal>
+ #include <cstdlib>
++#include <cstdio>
++#include <cstring>
+ #include <cxxabi.h>
+ #include <dlfcn.h>
+ #include <pthread.h>
+@@ -58,13 +60,17 @@ static std::atomic<bool> g_running{ false };
+ static std::thread g_thread;
+ static int g_periodMicros = 0;
+ 
+-static inline void Record(uintptr_t pc, uintptr_t caller) {
++static inline void Record(uintptr_t pc, uintptr_t caller, const uintptr_t *chain = nullptr) {
+ 	uint32_t w = g_write.load(std::memory_order_relaxed);
+ 	if (w - g_read.load(std::memory_order_acquire) >= BUFFER_SIZE) {
+ 		g_dropped.fetch_add(1, std::memory_order_relaxed);
+ 		return;
+ 	}
+-	g_buffer[w & (BUFFER_SIZE - 1)] = Sample{ pc, caller };
++	Sample &s = g_buffer[w & (BUFFER_SIZE - 1)];
++	s.pc = pc;
++	s.caller = caller;
++	for (int i = 0; i < 8; i++)
++		s.chain[i] = chain ? chain[i] : 0;
+ 	g_write.store(w + 1, std::memory_order_release);
+ }
+ 
+@@ -122,6 +128,10 @@ std::string DescribeHostAddress(uintptr_t pc, uintptr_t *symbolStart) {
+ 	return "";
+ }
+ 
++uintptr_t ExecutableBase() {
++	return 0;
++}
++
+ #elif defined(JIT_PROFILER_SIGNALS)
+ 
+ static pthread_t g_target;
+@@ -139,6 +149,25 @@ static void SignalHandler(int, siginfo_t *, void *context) {
+ #elif PPSSPP_ARCH(ARM64)
+ 	pc = (uintptr_t)uc->uc_mcontext.pc;
+ 	caller = (uintptr_t)uc->uc_mcontext.regs[30];
++	{
++		// Walk the frame records (x29 -> {previous x29, return address}) while they stay on this
++		// thread's stack, which grows down: each record must be above the last and within 1 MB of sp.
++		uintptr_t chain[8]{};
++		const uintptr_t sp = (uintptr_t)uc->uc_mcontext.sp;
++		uintptr_t fp = (uintptr_t)uc->uc_mcontext.regs[29];
++		chain[0] = caller;
++		for (int i = 1; i < 8; i++) {
++			if (fp < sp || fp > sp + (1 << 20) || (fp & 7))
++				break;
++			const uintptr_t *rec = (const uintptr_t *)fp;
++			chain[i] = rec[1];
++			if (rec[0] <= fp)
++				break;
++			fp = rec[0];
++		}
++		Record(pc, caller, chain);
++		return;
++	}
+ #elif PPSSPP_ARCH(AMD64)
+ 	pc = (uintptr_t)uc->uc_mcontext.gregs[REG_RIP];
+ 	caller = *(const uintptr_t *)uc->uc_mcontext.gregs[REG_RSP];
+@@ -191,8 +220,18 @@ void Stop() {
+ std::string DescribeHostAddress(uintptr_t pc, uintptr_t *symbolStart) {
+ 	Dl_info info{};
+ 	*symbolStart = pc;
+-	if (!dladdr((const void *)pc, &info) || !info.dli_sname)
++	if (!dladdr((const void *)pc, &info))
+ 		return "";
++	if (!info.dli_sname) {
++		// No dynamic symbol (a stripped or PIE executable exports none): name the module and the
++		// offset in it, which addr2line can resolve against an unstripped copy.
++		if (!info.dli_fname || !info.dli_fbase)
++			return "";
++		const char *slash = strrchr(info.dli_fname, '/');
++		char buf[256];
++		snprintf(buf, sizeof(buf), "%s+0x%llx", slash ? slash + 1 : info.dli_fname, (unsigned long long)(pc - (uintptr_t)info.dli_fbase));
++		return buf;
++	}
+ 	*symbolStart = (uintptr_t)info.dli_saddr;
+ 	int status = 0;
+ 	char *demangled = abi::__cxa_demangle(info.dli_sname, nullptr, nullptr, &status);
+@@ -201,8 +240,19 @@ std::string DescribeHostAddress(uintptr_t pc, uintptr_t *symbolStart) {
+ 	return name;
+ }
+ 
++uintptr_t ExecutableBase() {
++	Dl_info info{};
++	if (!dladdr((const void *)&ExecutableBase, &info))
++		return 0;
++	return (uintptr_t)info.dli_fbase;
++}
++
+ #else
+ 
++uintptr_t ExecutableBase() {
++	return 0;
++}
++
+ bool Supported() {
+ 	return false;
+ }
+diff --git a/Core/MIPS/JitCommon/JitProfiler.h b/Core/MIPS/JitCommon/JitProfiler.h
+index cf57ad118f..64ef9c0560 100644
+--- a/Core/MIPS/JitCommon/JitProfiler.h
++++ b/Core/MIPS/JitCommon/JitProfiler.h
+@@ -30,6 +30,8 @@ struct Sample {
+ 	// The return address, if the PC is in a leaf routine (ARM: LR, x86-64: [rsp]). Only meaningful when
+ 	// the PC is in a routine called from a block that saves nothing (like the dot product routine).
+ 	uintptr_t caller;
++	// Return addresses from the frame-pointer chain (ARM64 Linux), 0 past the end. Measurement only.
++	uintptr_t chain[8];
+ };
+ 
+ // Whether this host can sample at all.
+@@ -47,5 +49,7 @@ uint64_t Dropped();
+ 
+ // The name of the host function containing pc, or "" if unknown. Slow.
+ std::string DescribeHostAddress(uintptr_t pc, uintptr_t *symbolStart);
++// Where this executable is loaded (0 if unknown), to turn sampled addresses into file offsets.
++uintptr_t ExecutableBase();
+ 
+ }  // namespace JitProfiler

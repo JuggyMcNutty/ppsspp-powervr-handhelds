@@ -1,0 +1,33 @@
+#!/bin/sh
+# On-device stutter test. Loads a savestate, holds the left stick (the player runs in a circle, so the camera
+# rotates and every pixel changes every frame), and records 20 s of real panel flips with panmon while the
+# CPU is held at 1.8 GHz (spruce's PSP "Performance" mode).
+#
+#   circle.sh <tag> <rom> <state.ppst> [vulkan|gles3] [extra ppsspp args...]
+#
+# Prints, per run:
+#   - panel holds: how many refreshes each shown frame stayed up. A 30 fps game should be all 2s;
+#     1-then-3 pairs are the judder you see.
+#   - "written to while on screen": frames that were still changing while the panel showed them
+#     (the PowerVR VK_KHR_display bug fixed in VulkanFrameData.cpp; should be ~0).
+# Needs in the same directory: run.sh, cpu.sh, panmon (trimui/probe/panmon.c) and the PPSSPP binary.
+TAG=$1; ROM=$2; STATE=$3; BE=${4:-vulkan}
+[ -n "$TAG" ] && [ -f "$ROM" ] && [ -f "$STATE" ] || { echo "usage: $0 <tag> <rom> <state.ppst> [vulkan|gles3]"; exit 1; }
+shift 3; [ $# -gt 0 ] && shift
+D="$(cd "$(dirname "$0")" && pwd)"
+cd "$D" || exit 1
+killall PPSSPPSDL_TrimUI 2>/dev/null; sleep 1
+rm -f /tmp/pan-$TAG.txt
+# run.sh holds the CPU at 1.8 GHz for as long as the game runs.
+(./run.sh "$ROM" --graphics="$BE" --state="$STATE" "$@" &)
+for _ in $(seq 1 15); do pidof PPSSPPSDL_TrimUI >/dev/null && break; sleep 1; done
+sleep 25   # boot + state load + shader compile
+{ echo 3 0 -32767; echo 0 0 1; sleep 26; echo 3 0 0; echo 0 0 1; echo 0 0 0; } | /mnt/SDCARD/spruce/bin64/sendevent /dev/input/event3 &
+sleep 4
+./panmon 20 > /tmp/pan-$TAG.txt
+MID=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq)
+sleep 3
+killall PPSSPPSDL_TrimUI 2>/dev/null; sleep 3; killall -9 PPSSPPSDL_TrimUI 2>/dev/null; killall -CONT MainUI 2>/dev/null
+echo "## $TAG ($BE $*) cpu=$MID"
+awk 'NR>1{h=int($1/16.69+0.5); c[h]++; n++} END{printf "panel holds (refreshes per shown frame): 1:%d 2:%d 3:%d 4+:%d -> 2-hold %.1f%% of %d flips\n", c[1], c[2], c[3], n-c[1]-c[2]-c[3], n?100*c[2]/n:0, n}' /tmp/pan-$TAG.txt
+awk 'NR>2{n++; if($5=="TEAR")t++} END{printf "written to while on screen: %d of %d\n", t, n}' /tmp/pan-$TAG.txt

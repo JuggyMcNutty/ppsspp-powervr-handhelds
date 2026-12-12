@@ -1,0 +1,250 @@
+# PPSSPP 2.0 for the PowerVR handhelds (TrimUI, spruceOS)
+
+This is the `trimui/` directory of [JuggyMcNutty/ppsspp-powervr-handhelds](https://github.com/JuggyMcNutty/ppsspp-powervr-handhelds),
+a fork of [hrydgard/ppsspp](https://github.com/hrydgard/ppsspp). The default branch, `trimui`, is upstream
+plus the commits below and this directory.
+
+Drop-in replacement for `Emu/PSP/PPSSPPSDL_TrimUI` + `Emu/PSP/assets` on spruceOS, for every device that runs
+that binary: TrimUI Smart Pro, Brick, Brick Pro, MagicX Zero 28/40, XU20.
+
+Hardware and OS:
+- Allwinner A133P, 4x Cortex-A53, PowerVR Rogue GE8300
+- TinaLinux, glibc 2.33, fbdev only (no KMS)
+
+Status, 2026-12-12: working on the Smart Pro on both backends. Vulkan is the default.
+
+The deliverable has two parts:
+- **`work/dist/PPSSPPSDL_TrimUI`**: one binary with SDL3, SDL3_ttf, FreeType, HarfBuzz and libstdc++ linked in
+  statically. Its only dynamic dependencies are glibc (max `GLIBC_2.33`), `libEGL.so.1` and `libGLESv2.so.2`;
+  Vulkan is loaded at runtime with `dlopen`. `work/dist/PPSSPPSDL_TrimUI.debug` is the same binary unstripped.
+- **`work/dist/assets/`**: the 2.0 assets. The 1.20 assets lack the new UI atlas and fonts.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `..` (the repo) | hrydgard/ppsspp at `v2.0-111-g4106f78a3c` plus our commits, branch **`trimui`** (below) |
+| `trimui/env.sh` | Paths shared by the scripts (toolchain, sysroot, `work/`, device address) |
+| `trimui/setup-sysroot.sh` | Downloads the Bootlin toolchain and the TrimUI SDK, assembles `work/.cache/sysroot` |
+| `trimui/build-sdl3.sh` | Static SDL 3.4.22 (+ `sdl3/0001-video-add-pvrfb-driver.patch`) and SDL3_ttf 3.2.2 |
+| `trimui/build-ppsspp.sh` | Configures and builds PPSSPP -> `work/dist/`; variants (`VARIANT=`, `LTO=1`, `PGO=`, `ONLY_HEADLESS=1`) |
+| `trimui/toolchain.cmake` | CMake cross toolchain file |
+| `trimui/deploy.sh` | Copies `work/dist/` (+ test tools) to the device |
+| `trimui/run.sh` | On-device launcher for the dev build (mirrors spruce's `run_ppsspp`) |
+| `trimui/devtools/` | On-device: `cpu.sh` (pin the CPU, all cores online), `circle.sh` (stutter test), `bench.sh` (benchmark), `mkstate.sh` (make benchmark states). Host: `benchcmp.py`, `profsum.py`, `jitprof_symbolize.py` |
+| `trimui/probe/` | Small C probes: `vkprobe.c`, `sdltest.c`, `panmon.c` (see "Diagnosing"), `ballast.c` (hold the RAM at retail size) |
+| `trimui/dev/` | Measurement-only patches kept out of the branch, and the build-variant scripts |
+| `trimui/docs/` | `PLAN.md` (the port), `performance.md` (the performance work in progress) |
+| `trimui/work/` | Toolchain, sysroot, build trees, output (git-ignored). `TRIMUI_WORK=/path` puts it elsewhere |
+
+## Build
+
+```sh
+git clone --recurse-submodules -b trimui https://github.com/JuggyMcNutty/ppsspp-powervr-handhelds
+cd ppsspp-powervr-handhelds
+trimui/setup-sysroot.sh   # Bootlin aarch64 GCC 10.3 / glibc 2.33 + TrimUI tg5040 SDK (EGL/GLES/ALSA) -> work/.cache/sysroot
+trimui/build-sdl3.sh      # static SDL3 + pvrfb driver and SDL3_ttf into the sysroot
+trimui/build-ppsspp.sh    # this checkout -> trimui/work/dist/
+trimui/deploy.sh          # -> device:/mnt/SDCARD/Emu/PSP/ppsspp2; --live replaces spruce's binary
+```
+
+No container is needed, and the host only needs `cmake`, `ninja`, `git`, `curl` and `sshpass`.
+
+- `build-ppsspp.sh` runs `build-sdl3.sh` itself the first time.
+- `RECONFIGURE=1` reruns CMake.
+- A full build takes about 15 minutes on 16 cores.
+- The device is reached over spruceOS's ssh (`spruce@<ip>`, which is uid 0). Set `DEVICE=` / `DEVICE_PW=`;
+  the defaults in `env.sh` are the dev unit's.
+
+CMake options that matter (set in `build-ppsspp.sh`):
+
+| Option | Effect |
+|---|---|
+| `USING_GLES2=ON USING_EGL=OFF USING_FBDEV=ON` | GLES through SDL's EGL |
+| `VULKAN=ON USE_VULKAN_DISPLAY_KHR=ON` | Vulkan on `VK_KHR_display` |
+| `USING_X11_VULKAN=OFF USE_WAYLAND_WSI=OFF PPSSPP_NO_X11=ON` | No window system |
+| `HANDHELD_SIGNALS=ON` | Our option: spruce's signal hooks (below) |
+| `-static-libstdc++ -static-libgcc` | No C++ runtime dependency on the device |
+
+The output of `build-ppsspp.sh` ends with the binary's dynamic dependencies and highest symbol versions.
+Check that the newest is `GLIBC_2.33`.
+
+## Changes
+
+### PPSSPP, branch `trimui` (`git log 4106f78a3c..trimui -- . ':!trimui'`)
+
+All the changes are generic, guarded by platform or vendor, and written so they could go upstream.
+
+1. **Vulkan: run on fbdev handhelds with a 1.0-only libvulkan trampoline**
+   - `VulkanLoader.cpp`: the device's `/usr/lib/libvulkan.so.1` is **not the Khronos loader**. It's a 24 KB
+     PowerVR trampoline into `libVK_IMG.so` that only exports the Vulkan 1.0 symbols, although the driver is
+     Vulkan **1.3.225**. `dlsym(vkEnumerateInstanceVersion)` failed and the driver was treated as 1.0. Missing
+     global commands are now fetched through `vkGetInstanceProcAddr(NULL, …)`.
+   - `SDLUtil.cpp`: without X11 or Wayland, Vulkan presents through `WINDOWSYSTEM_DISPLAY` (`VK_KHR_display`).
+     The display is `dc_sunxi`, with 1 plane, 1280x720, FIFO only and 2 swapchain images.
+   - `VulkanContext.cpp`: the DISPLAY surface uses the panel's native mode when none matches the window size.
+2. **Handheld frontend hooks, Vulkan default for KHR_display builds, GE8300 GL copy fix**
+   - `HANDHELD_SIGNALS` (`SDLMain.cpp`, `SDLJoystick.cpp`, `CMakeLists.txt`), ported from spruce's 1.20 patches:
+     - **SIGUSR1** saves state to the current slot, then quits; this is what the game switcher and power
+       button use. A second SIGUSR1 quits immediately.
+     - **SIGUSR2** opens the pause menu (home button).
+     - The gamepad Guide button is left to the OS.
+   - `Config.cpp`: Linux builds whose only WSI is `VK_KHR_display` default to Vulkan.
+   - `thin3d_gl.cpp`: the GE8300 reports `copy_image`, but `glCopyImageSubDataOES` is NULL. Framebuffer copies
+     are no longer claimed, which fixes the GL crashes spruce saw in GoW, Gran Turismo, GTA and Castlevania.
+3. **Vulkan: wait for rendering before presenting on the PowerVR VK_KHR_display WSI**
+   - This is the fix for the long-standing "Vulkan stutters, GL doesn't" problem on these devices. Details
+     are in the next section.
+4. **Build: Don't compile all of Core with -fPIC for miniupnpc**
+   - A directory-scoped `add_compile_options(-fPIC)` reached every Core source. Within noise alone, but
+     lets LTO do a little more (see `docs/performance.md`).
+5. **Headless: With --frame-stats, print the speed of the whole emulated seconds since the load**
+   - The number `devtools/bench.sh` compares builds with.
+
+The old spruce patches that 2.0 no longer needs:
+- `glGetStringi` guard: upstream now drops to GLES2 when `gl3stubInit` fails.
+- fullscreen and hide-cursor patches: SDL3 + pvrfb.
+- `no-mute-secondary`: spruce runs one instance.
+- `SDL_GL_ALPHA_SIZE 0`: the pvrfb layer fix below covers it.
+
+### The PowerVR Vulkan present bug (commit 3)
+
+**Symptom:** on Vulkan, fast camera motion stutters. Running in a circle in GTA Vice City Stories shows it
+well. GL is smooth, the FPS counter reads a steady 30/30, and game speed is 100%.
+
+**Cause:** the PowerVR display WSI (Rogue DDK 1.19) flips the display plane to a presented image **without
+waiting for the present's `pWaitSemaphores`**. The panel then scans out frames the GPU is still rendering.
+EGL waits for rendering, which is why GL is fine.
+
+**How it was found:**
+- `trimui/probe/panmon.c` watches which `/dev/fb0` buffer the panel scans out; the WSI flips by panning fb0.
+- While a frame is on screen, it re-hashes that buffer every millisecond.
+- On Vulkan, 45–85 of every 600 shown frames changed 12–29 ms after they appeared.
+- On GL the count was 1 of 568.
+
+**Fix:** `vkQueueWaitIdle` right before `vkQueuePresentKHR`, only when presenting on `WINDOWSYSTEM_DISPLAY`
+with an IMGTEC device. The present is issued from the render thread, so emulation isn't blocked.
+
+**Result:** 0–4 of 600 frames, at the same emulation speed (100%).
+
+**Ruled out along the way:**
+- Swapchain image reuse (waiting for the panel to scan out a different buffer before drawing): no effect.
+  That experiment is in `trimui/dev/`.
+- Refresh rate: `fbset` claims 63 Hz, but the panel measures 59.93 Hz.
+- `InflightFrames`: no effect once the CPU clock is controlled.
+- Anisotropy, depth raster and spline quality: no effect at 1x.
+
+### SDL3 `pvrfb` video driver (`trimui/sdl3/0001-video-add-pvrfb-driver.patch`)
+
+2.0 only supports SDL3, and SDL3 has no backend for an fbdev PowerVR blob. `pvrfb` is a small driver
+modelled on SDL's Vivante driver:
+- one fullscreen window sized from `/dev/fb0`.
+- EGL on `EGL_DEFAULT_DISPLAY` with a NULL native window, so the blob's NULL WSEGL presents to fb0.
+- Vulkan through `SDL_Vulkan_Display_CreateSurface`.
+- input through evdev.
+
+It also answers to the name **`mali`**, so spruce's `SDL_VIDEODRIVER=mali` keeps working.
+
+It forces the display engine's UI layer (channel 1, layer 0, through `/dev/disp`) to **global alpha 255**.
+Without that the panel stays black: the GPU writes alpha 0, and the layer blends per pixel by default.
+- This is what spruce's external `setalpha 0` did.
+- The driver re-checks it once a second.
+- `SDL_PVRFB_OPAQUE_LAYER=0` disables it.
+
+## Testing on the device
+
+```sh
+trimui/deploy.sh    # binary, assets, run.sh, cpu.sh, circle.sh, panmon -> /mnt/SDCARD/Emu/PSP/ppsspp2
+ssh spruce@<device ip>
+cd /mnt/SDCARD/Emu/PSP/ppsspp2
+./run.sh "/mnt/SDCARD/Roms/PSP/<game>.chd"          # add --graphics=gles3 for GL, -d for a debug log
+```
+
+- `run.sh` logs to `/tmp/ppsspp2.log`, and pauses spruce's MainUI for the duration of the game.
+- spruce's own launcher keeps running its own `PPSSPPSDL_TrimUI` until `deploy.sh --live`.
+
+**Always test with the CPU at spruce's PSP clock.** spruce runs PSP in "Performance" mode (1.8 GHz;
+"Overclock" is 2.0 GHz). A game started over ssh bypasses that, and spruce's menu loop (`principal.sh` →
+`set_smart`) keeps dropping the CPU to 1.0–1.4 GHz. That causes its own judder, which is easy to mistake
+for a renderer bug.
+- `run.sh` holds 1.8 GHz while the game runs. Set `CPU_KHZ=2000000` for Overclock, or `CPU_KHZ=0` to leave
+  the clock alone.
+- `sh cpu.sh restore` puts spruce's menu governor back.
+
+**Stutter test:** save a state where the camera can rotate freely (SELECT+R in game), then run:
+
+```sh
+sh circle.sh mytest "/mnt/SDCARD/Roms/PSP/<game>.chd" /path/to/state.ppst vulkan   # or gles3
+```
+
+It holds the left stick for about 20 s and reports how many refreshes each shown frame stayed up (a 30 fps
+game should show 2 every time) and how many frames were written to while on screen (should be about 0).
+
+## Diagnosing
+
+- `trimui/probe/vkprobe.c`: Vulkan instance and device versions, extensions, displays, planes and modes;
+  creates a display swapchain and measures presents. `vkprobe libvulkan.so.1 3`. With `PROBE_PAN=1` it
+  prints which fb0 buffer is on screen at each acquire.
+- `trimui/probe/panmon.c`: logs every real panel flip (fb0 pan offset), the time since the last flip, a
+  content hash, whether the frame repeats or goes backwards, and whether it changed while on screen.
+- `trimui/probe/sdltest.c`: SDL3 smoke test: `gl` window, `vk` surface, `audio` tone, gamepad names.
+- PPSSPP's own tools work on the device: `--profile-log=FILE` (frame profiler, then read it with
+  `Tools/profile_report.py` or `devtools/profsum.py`), `--state=FILE`, `-d` (debug log).
+- `--jit-profile=FILE` works in `PPSSPPHeadless` (`HEADLESS=1 build-ppsspp.sh`): the emulator thread's hot
+  JIT blocks and host functions. `devtools/jitprof_symbolize.py` names the host functions from the `.debug`
+  binary; with `dev/jit-profile-host-chains.patch` and `PPSSPP_JIT_PROFILE_CHAINS=1` it also gets callers.
+  In the SDL frontend it crashed on exit.
+- `trimui/dev/timing-instrumentation-and-experiments.patch`: env-gated per-frame logs for Vulkan
+  present/acquire, GL swaps and in-game speed (`PPSSPP_PRESENT_LOG`, `PPSSPP_ACQUIRE_LOG`,
+  `PPSSPP_STATS_LOG`), plus the scan-out-wait experiment.
+
+## Verified on a Smart Pro (spruceOS 4.4.2)
+
+- GLES 3.2 (`PowerVR Rogue GE8300, build 1.19@6345021`) and Vulkan 1.3 both render the UI, the pspautotests
+  3D demos, and 12 commercial games, all reaching in-game:
+  - Call of Duty RtV, Castlevania DXC, Crash Tag Team Racing, Def Jam FFNY, Family Guy
+  - FFT WotL, God of War GoS, Godfather Mob Wars, GTA LCS, GTA VCS
+  - Hot Shots Golf OT2, MGS Peace Walker
+- At 1x resolution, no frameskip and 1.8 GHz, all of them run at full speed in the scenes tested. Castlevania
+  only dips during transitions.
+- GTA VCS (the heaviest) holds 100% speed while running and turning. The emulator thread is near its limit
+  on the A53, so a low CPU clock is the first thing to check when a game judders.
+- A fresh config picks `GraphicsBackend = 3 (VULKAN)`.
+- The gamepad is detected as "Xbox 360 Controller", the same as with SDL2, so the `controls-*.ini` keycodes
+  are unchanged.
+- ALSA audio works.
+- spruce's own `run_ppsspp` path works: `SDL_VIDEODRIVER=mali` and `setalpha 0`, SIGUSR1 save-and-quit within
+  about 1 s, SIGUSR2 pause menu.
+- The binary needs at most `GLIBC_2.33`, and has no `GLIBCXX`/`CXXABI` dependencies.
+
+## Not yet verified / open
+
+- **Other devices** (Brick 1024x768, Zero28 640x480 portrait panel, Zero40, XU20 rotated 180):
+  - pvrfb takes the size from fb0, and Vulkan uses the panel's native `VK_KHR_display` mode, so plain
+    resolution changes should just work.
+  - Rotation is left to PPSSPP's display layout, the same as 1.20.3. Not tested on hardware.
+  - Zero28/40 and XU20 set `SDL_GAMECONTROLLERCONFIG` in SDL2's format, which SDL3 still accepts. Not tested.
+- **Small residual pacing unevenness:** about 5–15% of frames at a 30 fps game are shown for 1 or 3 refreshes
+  instead of 2. GL is in the same range, because PPSSPP paces frames by its own clock rather than the panel's
+  vblank.
+- **First-time pipeline compiles** take 40–400 ms on the GE8300, causing one-off hitches until the game's
+  Vulkan pipeline cache (`PSP/SYSTEM/CACHE/*.vkshadercache`) is warm.
+- `--jit-profile` segfaulted on exit in the SDL frontend (works in headless).
+- **Not handed off yet:** the dev build lives in `Emu/PSP/ppsspp2/`, and spruce still launches 1.20.3.
+  `trimui/deploy.sh --live` swaps it in, keeping a backup in `Emu/PSP/.ppsspp-1.20.3/`.
+
+## For spruceOS integration
+
+- **Binary and assets:** replace `Emu/PSP/PPSSPPSDL_TrimUI` and `Emu/PSP/assets/` with `work/dist/`. No other files.
+- **`ppsspp_functions.sh` works unchanged.** `SDL_VIDEODRIVER=mali` and `setalpha 0` are harmless but no
+  longer needed.
+- **Never run PSP on the "Smart" CPU governor.** Keep `config.json`'s PSP mode at "Performance" (or
+  "Overclock").
+- **Default configs** (`Emu/PSP/default_configs/SYSTEM/ppsspp-<device>.ini`):
+  - `GraphicsBackend = 3 (VULKAN)`. The shipped ones say `0 (OPENGL)`, and 2.0 honours that. GL remains the
+    fallback, and spruce users with an existing `Saves/.config/ppsspp` keep whatever they had.
+  - `InternalResolution = 1`, `FrameSkip = 0`, `AutoFrameSkip = False`. spruce shipped 2x with auto
+    frameskip 2. On the test device these are already applied to the six `PPSSPPSDL_TrimUI` ini files, with
+    the originals kept as `*.ini.bak`.
+  - `InflightFrames` (spruce ships 3) can stay. On GL, never use 1: it costs about 25% speed.
+- **`PSP_BIN` stays `PPSSPPSDL_TrimUI`**, so `button_actions.sh`'s `killall -USR1/-USR2` keep working.

@@ -1,0 +1,546 @@
+From 4a4eb3766363c81b31068941bd9b0fd4f9f8a2f1 Mon Sep 17 00:00:00 2001
+From: trimui <t@t>
+Date: Fri, 11 Dec 2026 19:30:34 -0600
+Subject: [PATCH] video: add pvrfb driver (PowerVR fbdev EGL + VK_KHR_display)
+
+---
+ CMakeLists.txt                                |   6 +
+ include/build_config/SDL_build_config.h.cmake |   1 +
+ src/video/SDL_sysvideo.h                      |   2 +
+ src/video/SDL_video.c                         |   4 +
+ src/video/pvrfb/SDL_pvrfbvideo.c              | 459 ++++++++++++++++++
+ 5 files changed, 472 insertions(+)
+ create mode 100644 src/video/pvrfb/SDL_pvrfbvideo.c
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index eb286ca..e990c09 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -361,6 +361,7 @@ dep_option(SDL_RENDER_D3D11        "Enable the Direct3D 11 render driver" ON "SD
+ dep_option(SDL_RENDER_D3D12        "Enable the Direct3D 12 render driver" ON "SDL_RENDER;SDL_DIRECTX" OFF)
+ dep_option(SDL_RENDER_METAL        "Enable the Metal render driver" ON "SDL_RENDER;APPLE" OFF)
+ dep_option(SDL_RENDER_GPU          "Enable the SDL_GPU render driver" ON "SDL_RENDER;SDL_GPU" OFF)
++option(SDL_PVRFB "Use PowerVR fbdev EGL/Vulkan video driver" OFF)
+ dep_option(SDL_VIVANTE             "Use Vivante EGL video driver" ON "${UNIX_SYS};SDL_CPU_ARM32" OFF)
+ dep_option(SDL_VULKAN              "Enable Vulkan support" ON "SDL_VIDEO;ANDROID OR APPLE OR LINUX OR FREEBSD OR OPENBSD OR WINDOWS" OFF)
+ dep_option(SDL_RENDER_VULKAN       "Enable the Vulkan render driver" ON "SDL_RENDER;SDL_VULKAN" OFF)
+@@ -1844,6 +1845,11 @@ elseif(UNIX AND NOT APPLE AND NOT RISCOS AND NOT HAIKU)
+     CheckWayland()
+     CheckOpenVR()
+     CheckVivante()
++    if(SDL_PVRFB)
++      set(HAVE_SDL_VIDEO TRUE)
++      sdl_glob_sources("${SDL3_SOURCE_DIR}/src/video/pvrfb/*.c")
++      set(SDL_VIDEO_DRIVER_PVRFB 1)
++    endif()
+     CheckVulkan()
+     CheckQNXScreen()
+   endif()
+diff --git a/include/build_config/SDL_build_config.h.cmake b/include/build_config/SDL_build_config.h.cmake
+index d7bb97b..2e1c7d9 100644
+--- a/include/build_config/SDL_build_config.h.cmake
++++ b/include/build_config/SDL_build_config.h.cmake
+@@ -416,6 +416,7 @@
+ #cmakedefine SDL_VIDEO_DRIVER_RPI 1
+ #cmakedefine SDL_VIDEO_DRIVER_UIKIT 1
+ #cmakedefine SDL_VIDEO_DRIVER_VITA 1
++#cmakedefine SDL_VIDEO_DRIVER_PVRFB 1
+ #cmakedefine SDL_VIDEO_DRIVER_VIVANTE 1
+ #cmakedefine SDL_VIDEO_DRIVER_VIVANTE_VDK 1
+ #cmakedefine SDL_VIDEO_DRIVER_OPENVR 1
+diff --git a/src/video/SDL_sysvideo.h b/src/video/SDL_sysvideo.h
+index 7f4801a..42639ca 100644
+--- a/src/video/SDL_sysvideo.h
++++ b/src/video/SDL_sysvideo.h
+@@ -551,6 +551,8 @@ extern VideoBootStrap DUMMY_bootstrap;
+ extern VideoBootStrap DUMMY_evdev_bootstrap;
+ extern VideoBootStrap Wayland_preferred_bootstrap;
+ extern VideoBootStrap Wayland_bootstrap;
++extern VideoBootStrap PVRFB_bootstrap;
++extern VideoBootStrap PVRFB_mali_bootstrap;
+ extern VideoBootStrap VIVANTE_bootstrap;
+ extern VideoBootStrap Emscripten_bootstrap;
+ extern VideoBootStrap OFFSCREEN_bootstrap;
+diff --git a/src/video/SDL_video.c b/src/video/SDL_video.c
+index 1e24993..bf9b82c 100644
+--- a/src/video/SDL_video.c
++++ b/src/video/SDL_video.c
+@@ -101,6 +101,10 @@ static VideoBootStrap *bootstrap[] = {
+ #ifdef SDL_VIDEO_DRIVER_WAYLAND
+     &Wayland_bootstrap,
+ #endif
++#ifdef SDL_VIDEO_DRIVER_PVRFB
++    &PVRFB_bootstrap,
++    &PVRFB_mali_bootstrap,
++#endif
+ #ifdef SDL_VIDEO_DRIVER_VIVANTE
+     &VIVANTE_bootstrap,
+ #endif
+diff --git a/src/video/pvrfb/SDL_pvrfbvideo.c b/src/video/pvrfb/SDL_pvrfbvideo.c
+new file mode 100644
+index 0000000..f4e2316
+--- /dev/null
++++ b/src/video/pvrfb/SDL_pvrfbvideo.c
+@@ -0,0 +1,459 @@
++/*
++  Simple DirectMedia Layer
++  Copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>
++
++  This software is provided 'as-is', without any express or implied
++  warranty.  In no event will the authors be held liable for any damages
++  arising from the use of this software.
++
++  Permission is granted to anyone to use this software for any purpose,
++  including commercial applications, and to alter it and redistribute it
++  freely, subject to the following restrictions:
++
++  1. The origin of this software must not be misrepresented; you must not
++     claim that you wrote the original software. If you use this software
++     in a product, an acknowledgment in the product documentation would be
++     appreciated but is not required.
++  2. Altered source versions must be plainly marked as such, and must not be
++     misrepresented as being the original software.
++  3. This notice may not be removed or altered from any source distribution.
++*/
++/*
++  PowerVR fbdev video driver ("pvrfb").
++
++  For the PowerVR Rogue blobs on Allwinner fbdev systems (TrimUI Smart Pro / Brick,
++  MagicX Zero 28/40, ...). The blob's NULL WSEGL presents EGL window surfaces
++  straight to /dev/fb0 when given a NULL native display and window, and its Vulkan
++  ICD presents through VK_KHR_display. There is one display and one fullscreen
++  window; input comes from evdev.
++
++  Modelled on the Vivante driver.
++*/
++#include "SDL_internal.h"
++
++#ifdef SDL_VIDEO_DRIVER_PVRFB
++
++#include "../SDL_sysvideo.h"
++#include "../../events/SDL_events_c.h"
++#include "../../events/SDL_keyboard_c.h"
++#include "../../events/SDL_mouse_c.h"
++
++#ifdef SDL_INPUT_LINUXEV
++#include "../../core/linux/SDL_evdev.h"
++#endif
++
++#ifdef SDL_VIDEO_OPENGL_EGL
++#include "../SDL_egl_c.h"
++#endif
++
++#ifdef SDL_VIDEO_VULKAN
++#include "../SDL_vulkan_internal.h"
++#endif
++
++#include <fcntl.h>
++#include <linux/fb.h>
++#include <sys/ioctl.h>
++#include <unistd.h>
++
++struct SDL_WindowData
++{
++#ifdef SDL_VIDEO_OPENGL_EGL
++    EGLSurface egl_surface;
++#endif
++};
++
++/* Allwinner DE2 display engine (/dev/disp, sunxi_display2.h).
++
++   The PowerVR blob presents 32-bit buffers whose alpha byte is whatever the app rendered - usually 0
++   for Vulkan swapchains and RGBA EGL configs - and the display engine blends the UI layer per pixel by
++   default, so the panel shows black. Switch the layer (channel 1, layer 0 on the A133 TrimUI devices)
++   to global alpha 255. This is what spruce's `setalpha 0` tool did from outside. */
++#define PVRFB_DISP_LAYER_SET_CONFIG 0x47
++#define PVRFB_DISP_LAYER_GET_CONFIG 0x48
++
++typedef struct { int x, y; unsigned int width, height; } pvrfb_disp_rect;
++typedef struct { long long x, y, width, height; } pvrfb_disp_rect64;
++typedef struct { unsigned int width, height; } pvrfb_disp_rectsz;
++typedef struct
++{
++    unsigned long long addr[3];
++    pvrfb_disp_rectsz size[3];
++    unsigned int align[3];
++    unsigned int format;
++    unsigned int color_space;
++    unsigned int trd_right_addr[3];
++    int pre_multiply;
++    pvrfb_disp_rect64 crop;
++    unsigned int flags;
++    unsigned int scan;
++} pvrfb_disp_fb_info;
++typedef struct
++{
++    unsigned int mode;
++    unsigned char zorder;
++    unsigned char alpha_mode; // 0 = pixel, 1 = global, 2 = global * pixel
++    unsigned char alpha_value;
++    pvrfb_disp_rect screen_win;
++    int b_trd_out;
++    unsigned int out_trd_mode;
++    union {
++        unsigned int color;
++        pvrfb_disp_fb_info fb;
++    };
++    unsigned int id;
++} pvrfb_disp_layer_info;
++typedef struct
++{
++    pvrfb_disp_layer_info info;
++    int enable;
++    unsigned int channel;
++    unsigned int layer_id;
++} pvrfb_disp_layer_config;
++
++static void PVRFB_ForceOpaqueLayer(void)
++{
++    pvrfb_disp_layer_config config;
++    unsigned long args[4];
++    int fd;
++
++    if (!SDL_GetHintBoolean("SDL_PVRFB_OPAQUE_LAYER", true)) {
++        return;
++    }
++    fd = open("/dev/disp", O_RDWR | O_CLOEXEC);
++    if (fd < 0) {
++        return;
++    }
++    SDL_zero(config);
++    config.channel = 1;
++    config.layer_id = 0;
++    args[0] = 0; // screen
++    args[1] = (unsigned long)&config;
++    args[2] = 1; // count
++    args[3] = 0;
++    if (ioctl(fd, PVRFB_DISP_LAYER_GET_CONFIG, args) == 0 &&
++        (config.info.alpha_mode != 1 || config.info.alpha_value != 255)) {
++        config.info.alpha_mode = 1;
++        config.info.alpha_value = 255;
++        ioctl(fd, PVRFB_DISP_LAYER_SET_CONFIG, args);
++    }
++    close(fd);
++}
++
++static void PVRFB_GetFramebufferSize(int *w, int *h)
++{
++    const char *dev = SDL_getenv("SDL_PVRFB_DEVICE");
++    struct fb_var_screeninfo vinfo;
++    int fd;
++
++    *w = 0;
++    *h = 0;
++    fd = open(dev ? dev : "/dev/fb0", O_RDONLY | O_CLOEXEC);
++    if (fd >= 0) {
++        if (ioctl(fd, FBIOGET_VSCREENINFO, &vinfo) == 0) {
++            *w = (int)vinfo.xres;
++            *h = (int)vinfo.yres;
++        }
++        close(fd);
++    }
++    if (*w <= 0 || *h <= 0) {
++        *w = 1280;
++        *h = 720;
++    }
++}
++
++// Display / window
++
++static bool PVRFB_VideoInit(SDL_VideoDevice *_this)
++{
++    SDL_VideoDisplay display;
++    SDL_DisplayMode mode;
++
++    SDL_zero(mode);
++    PVRFB_GetFramebufferSize(&mode.w, &mode.h);
++    mode.format = SDL_PIXELFORMAT_XRGB8888;
++    mode.refresh_rate = 60.0f;
++
++    SDL_zero(display);
++    display.name = "pvrfb";
++    display.desktop_mode = mode;
++    if (SDL_AddVideoDisplay(&display, false) == 0) {
++        return false;
++    }
++
++#ifdef SDL_INPUT_LINUXEV
++    if (!SDL_EVDEV_Init()) {
++        return false;
++    }
++#endif
++    return true;
++}
++
++static void PVRFB_VideoQuit(SDL_VideoDevice *_this)
++{
++#ifdef SDL_INPUT_LINUXEV
++    SDL_EVDEV_Quit();
++#endif
++}
++
++static bool PVRFB_CreateWindow(SDL_VideoDevice *_this, SDL_Window *window, SDL_PropertiesID create_props)
++{
++    SDL_VideoDisplay *display = SDL_GetVideoDisplay(SDL_GetPrimaryDisplay());
++    SDL_WindowData *data = (SDL_WindowData *)SDL_calloc(1, sizeof(SDL_WindowData));
++    if (!data) {
++        return false;
++    }
++    window->internal = data;
++
++    // There is only the panel: every window covers it.
++    window->x = 0;
++    window->y = 0;
++    window->w = display->desktop_mode.w;
++    window->h = display->desktop_mode.h;
++    window->flags |= SDL_WINDOW_FULLSCREEN;
++    window->flags &= ~SDL_WINDOW_RESIZABLE;
++
++#ifdef SDL_VIDEO_OPENGL_EGL
++    data->egl_surface = EGL_NO_SURFACE;
++    if (window->flags & SDL_WINDOW_OPENGL) {
++        if (!_this->egl_data) {
++            if (!SDL_GL_LoadLibrary(NULL)) {
++                return false;
++            }
++        }
++        data->egl_surface = SDL_EGL_CreateSurface(_this, window, (NativeWindowType)0);
++        if (data->egl_surface == EGL_NO_SURFACE) {
++            return SDL_SetError("pvrfb: can't create EGL surface");
++        }
++    }
++#endif
++
++    SDL_SetMouseFocus(window);
++    SDL_SetKeyboardFocus(window);
++    return true;
++}
++
++static void PVRFB_DestroyWindow(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    SDL_WindowData *data = window->internal;
++    if (data) {
++#ifdef SDL_VIDEO_OPENGL_EGL
++        if (data->egl_surface != EGL_NO_SURFACE) {
++            SDL_EGL_DestroySurface(_this, data->egl_surface);
++        }
++#endif
++        SDL_free(data);
++    }
++    window->internal = NULL;
++}
++
++static bool PVRFB_SetWindowPosition(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    return SDL_Unsupported();
++}
++
++static void PVRFB_SetWindowSize(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    // The window always matches the panel; report that back.
++    SDL_VideoDisplay *display = SDL_GetVideoDisplay(SDL_GetPrimaryDisplay());
++    SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_RESIZED, display->desktop_mode.w, display->desktop_mode.h);
++}
++
++static SDL_FullscreenResult PVRFB_SetWindowFullscreen(SDL_VideoDevice *_this, SDL_Window *window, SDL_VideoDisplay *display, SDL_FullscreenOp fullscreen)
++{
++    return SDL_FULLSCREEN_SUCCEEDED;
++}
++
++static void PVRFB_ShowWindow(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    PVRFB_ForceOpaqueLayer();
++    SDL_SetMouseFocus(window);
++    SDL_SetKeyboardFocus(window);
++}
++
++static void PVRFB_HideWindow(SDL_VideoDevice *_this, SDL_Window *window)
++{
++}
++
++static void PVRFB_PumpEvents(SDL_VideoDevice *_this)
++{
++    /* The blob (re)configures the layer when an EGL surface or a VK_KHR_display swapchain starts
++       presenting, which can happen any time after window creation. Re-check about once a second:
++       one GET ioctl, and a SET only when something reset it. */
++    static Uint64 next_check = 0;
++    const Uint64 now = SDL_GetTicks();
++    if (_this->windows && now >= next_check) {
++        PVRFB_ForceOpaqueLayer();
++        next_check = now + 1000;
++    }
++#ifdef SDL_INPUT_LINUXEV
++    SDL_EVDEV_Poll();
++#endif
++}
++
++// OpenGL ES
++
++#ifdef SDL_VIDEO_OPENGL_EGL
++static bool PVRFB_GLES_LoadLibrary(SDL_VideoDevice *_this, const char *path)
++{
++    return SDL_EGL_LoadLibrary(_this, path, EGL_DEFAULT_DISPLAY, 0);
++}
++
++static SDL_GLContext PVRFB_GLES_CreateContext(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    return SDL_EGL_CreateContext(_this, window->internal->egl_surface);
++}
++
++static bool PVRFB_GLES_SwapWindow(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    return SDL_EGL_SwapBuffers(_this, window->internal->egl_surface);
++}
++
++static bool PVRFB_GLES_MakeCurrent(SDL_VideoDevice *_this, SDL_Window *window, SDL_GLContext context)
++{
++    return SDL_EGL_MakeCurrent(_this, window ? window->internal->egl_surface : EGL_NO_SURFACE, context);
++}
++#endif
++
++// Vulkan (VK_KHR_display)
++
++#ifdef SDL_VIDEO_VULKAN
++static bool PVRFB_Vulkan_LoadLibrary(SDL_VideoDevice *_this, const char *path)
++{
++    PFN_vkGetInstanceProcAddr gipa;
++    if (_this->vulkan_config.loader_handle) {
++        return SDL_SetError("Vulkan already loaded");
++    }
++    if (!path) {
++        path = SDL_GetHint(SDL_HINT_VULKAN_LIBRARY);
++    }
++    if (!path) {
++        path = "libvulkan.so.1";
++    }
++    _this->vulkan_config.loader_handle = SDL_LoadObject(path);
++    if (!_this->vulkan_config.loader_handle) {
++        return false;
++    }
++    SDL_strlcpy(_this->vulkan_config.loader_path, path, SDL_arraysize(_this->vulkan_config.loader_path));
++    gipa = (PFN_vkGetInstanceProcAddr)SDL_LoadFunction(_this->vulkan_config.loader_handle, "vkGetInstanceProcAddr");
++    if (!gipa) {
++        SDL_UnloadObject(_this->vulkan_config.loader_handle);
++        _this->vulkan_config.loader_handle = NULL;
++        return false;
++    }
++    _this->vulkan_config.vkGetInstanceProcAddr = (void *)gipa;
++    _this->vulkan_config.vkEnumerateInstanceExtensionProperties = (void *)gipa(VK_NULL_HANDLE, "vkEnumerateInstanceExtensionProperties");
++    return true;
++}
++
++static void PVRFB_Vulkan_UnloadLibrary(SDL_VideoDevice *_this)
++{
++    if (_this->vulkan_config.loader_handle) {
++        SDL_UnloadObject(_this->vulkan_config.loader_handle);
++        _this->vulkan_config.loader_handle = NULL;
++    }
++}
++
++static char const *const *PVRFB_Vulkan_GetInstanceExtensions(SDL_VideoDevice *_this, Uint32 *count)
++{
++    static const char *const extensions[] = {
++        VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_DISPLAY_EXTENSION_NAME
++    };
++    if (count) {
++        *count = SDL_arraysize(extensions);
++    }
++    return extensions;
++}
++
++static bool PVRFB_Vulkan_CreateSurface(SDL_VideoDevice *_this, SDL_Window *window, VkInstance instance,
++                                       const struct VkAllocationCallbacks *allocator, VkSurfaceKHR *surface)
++{
++    if (!_this->vulkan_config.loader_handle) {
++        return SDL_SetError("Vulkan is not loaded");
++    }
++    return SDL_Vulkan_Display_CreateSurface(_this->vulkan_config.vkGetInstanceProcAddr, instance, allocator, surface);
++}
++
++static void PVRFB_Vulkan_DestroySurface(SDL_VideoDevice *_this, VkInstance instance, VkSurfaceKHR surface,
++                                        const struct VkAllocationCallbacks *allocator)
++{
++    if (_this->vulkan_config.loader_handle) {
++        SDL_Vulkan_DestroySurface_Internal(_this->vulkan_config.vkGetInstanceProcAddr, instance, surface, allocator);
++    }
++}
++#endif
++
++// Bootstrap
++
++static void PVRFB_DeleteDevice(SDL_VideoDevice *device)
++{
++    SDL_free(device);
++}
++
++static SDL_VideoDevice *PVRFB_CreateDevice(void)
++{
++    SDL_VideoDevice *device;
++
++    if (access("/dev/fb0", R_OK) != 0 && !SDL_getenv("SDL_PVRFB_DEVICE")) {
++        return NULL;
++    }
++
++    device = (SDL_VideoDevice *)SDL_calloc(1, sizeof(SDL_VideoDevice));
++    if (!device) {
++        return NULL;
++    }
++
++    device->free = PVRFB_DeleteDevice;
++    device->VideoInit = PVRFB_VideoInit;
++    device->VideoQuit = PVRFB_VideoQuit;
++    device->CreateSDLWindow = PVRFB_CreateWindow;
++    device->DestroyWindow = PVRFB_DestroyWindow;
++    device->SetWindowPosition = PVRFB_SetWindowPosition;
++    device->SetWindowSize = PVRFB_SetWindowSize;
++    device->SetWindowFullscreen = PVRFB_SetWindowFullscreen;
++    device->ShowWindow = PVRFB_ShowWindow;
++    device->HideWindow = PVRFB_HideWindow;
++    device->PumpEvents = PVRFB_PumpEvents;
++
++#ifdef SDL_VIDEO_OPENGL_EGL
++    device->GL_LoadLibrary = PVRFB_GLES_LoadLibrary;
++    device->GL_GetProcAddress = SDL_EGL_GetProcAddressInternal;
++    device->GL_UnloadLibrary = SDL_EGL_UnloadLibrary;
++    device->GL_CreateContext = PVRFB_GLES_CreateContext;
++    device->GL_MakeCurrent = PVRFB_GLES_MakeCurrent;
++    device->GL_SetSwapInterval = SDL_EGL_SetSwapInterval;
++    device->GL_GetSwapInterval = SDL_EGL_GetSwapInterval;
++    device->GL_SwapWindow = PVRFB_GLES_SwapWindow;
++    device->GL_DestroyContext = SDL_EGL_DestroyContext;
++#endif
++
++#ifdef SDL_VIDEO_VULKAN
++    device->Vulkan_LoadLibrary = PVRFB_Vulkan_LoadLibrary;
++    device->Vulkan_UnloadLibrary = PVRFB_Vulkan_UnloadLibrary;
++    device->Vulkan_GetInstanceExtensions = PVRFB_Vulkan_GetInstanceExtensions;
++    device->Vulkan_CreateSurface = PVRFB_Vulkan_CreateSurface;
++    device->Vulkan_DestroySurface = PVRFB_Vulkan_DestroySurface;
++#endif
++
++    device->device_caps = VIDEO_DEVICE_CAPS_SENDS_FULLSCREEN_DIMENSIONS;
++    return device;
++}
++
++VideoBootStrap PVRFB_bootstrap = {
++    "pvrfb",
++    "PowerVR fbdev EGL/Vulkan video driver",
++    PVRFB_CreateDevice,
++    NULL, // no ShowMessageBox implementation
++    false
++};
++
++/* The vendor SDL2 on these devices calls its fbdev driver "mali", and launch scripts export
++   SDL_VIDEODRIVER=mali for it. Answer to that name too, so such scripts keep working. */
++VideoBootStrap PVRFB_mali_bootstrap = {
++    "mali",
++    "PowerVR fbdev EGL/Vulkan video driver (TrimUI SDL2 name)",
++    PVRFB_CreateDevice,
++    NULL,
++    false
++};
++
++#endif // SDL_VIDEO_DRIVER_PVRFB
+-- 
+2.56.0
+

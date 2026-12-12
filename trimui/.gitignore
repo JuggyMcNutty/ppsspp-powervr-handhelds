@@ -1,0 +1,3 @@
+# Toolchain, sysroot, build trees and output (env.sh: TRIMUI_WORK, default here).
+/work/
+__pycache__/
