@@ -17,6 +17,7 @@ bool DetermineVulkanWindowSystem(SDL_Window *window, WindowDesc *desc, std::stri
 	_dbg_assert_(window);
 	SDL_PropertiesID windowProps = SDL_GetWindowProperties(window);
 	void *x11Display = SDL_GetPointerProperty(windowProps, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr);
+#if !defined(PPSSPP_NO_X11)
 	if (x11Display != nullptr) {
 		intptr_t x11Window = (intptr_t)SDL_GetNumberProperty(windowProps, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0);
 #if defined(VK_USE_PLATFORM_XLIB_KHR)
@@ -30,6 +31,9 @@ bool DetermineVulkanWindowSystem(SDL_Window *window, WindowDesc *desc, std::stri
 #endif
 		return true;
 	}
+#else
+	(void)x11Display;
+#endif
 #if defined(VK_USE_PLATFORM_WAYLAND_KHR)
 	void *waylandDisplay = SDL_GetPointerProperty(windowProps, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr);
 	void *waylandSurface = SDL_GetPointerProperty(windowProps, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, nullptr);
@@ -59,6 +63,14 @@ bool DetermineVulkanWindowSystem(SDL_Window *window, WindowDesc *desc, std::stri
 	}
 #endif
 #endif  // VK_USE_PLATFORM_METAL_EXT
+#if defined(VK_USE_PLATFORM_DISPLAY_KHR)
+	// No window system (fbdev / KMS-less handhelds such as the PowerVR TrimUI devices): present
+	// straight to a display plane with VK_KHR_display.
+	desc->winsys = WINDOWSYSTEM_DISPLAY;
+	desc->data1 = nullptr;
+	desc->data2 = nullptr;
+	return true;
+#endif
 	if (errorMessage) {
 		*errorMessage = "Unable to determine Vulkan window system from SDL3 window properties";
 	}

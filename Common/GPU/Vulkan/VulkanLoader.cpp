@@ -753,6 +753,18 @@ bool VulkanLoad(std::string *errorStr) {
 	LOAD_GLOBAL_FUNC(vkEnumerateInstanceExtensionProperties);
 	LOAD_GLOBAL_FUNC(vkEnumerateInstanceLayerProperties);
 
+	// Some vendor libvulkan.so builds aren't the Khronos loader but a thin trampoline that only exports the
+	// Vulkan 1.0 symbols (the PowerVR one on Allwinner handhelds like the TrimUI Smart Pro, a 1.3 driver).
+	// Global commands from later versions are still reachable through vkGetInstanceProcAddr(NULL, ...).
+	if (vkGetInstanceProcAddr) {
+		if (!vkEnumerateInstanceVersion)
+			vkEnumerateInstanceVersion = (PFN_vkEnumerateInstanceVersion)vkGetInstanceProcAddr(nullptr, "vkEnumerateInstanceVersion");
+		if (!vkEnumerateInstanceExtensionProperties)
+			vkEnumerateInstanceExtensionProperties = (PFN_vkEnumerateInstanceExtensionProperties)vkGetInstanceProcAddr(nullptr, "vkEnumerateInstanceExtensionProperties");
+		if (!vkEnumerateInstanceLayerProperties)
+			vkEnumerateInstanceLayerProperties = (PFN_vkEnumerateInstanceLayerProperties)vkGetInstanceProcAddr(nullptr, "vkEnumerateInstanceLayerProperties");
+	}
+
 	if (vkCreateInstance && vkGetInstanceProcAddr && vkGetDeviceProcAddr && vkEnumerateInstanceExtensionProperties && vkEnumerateInstanceLayerProperties) {
 		INFO_LOG(Log::G3D, "VulkanLoad: Base functions loaded.");
 		// NOTE: It's ok if vkEnumerateInstanceVersion is missing.

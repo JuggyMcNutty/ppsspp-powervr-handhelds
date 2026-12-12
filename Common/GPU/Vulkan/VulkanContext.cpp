@@ -1259,6 +1259,18 @@ VkResult VulkanContext::CreateSurface(WindowSystem winsys, void *data1, void *da
 			}
 		}
 
+		// Fixed panels (fbdev handhelds) only have their native mode, which may not match the size the
+		// window reported. Use it rather than failing.
+		if (display_mode == VK_NULL_HANDLE && mode_count > 0) {
+			display_mode = mode_props[0].displayMode;
+			INFO_LOG(Log::G3D, "DISPLAY: no mode matches %dx%d, using %dx%d", g_display.pixel_xres, g_display.pixel_yres,
+				mode_props[0].parameters.visibleRegion.width, mode_props[0].parameters.visibleRegion.height);
+			image_size = mode_props[0].parameters.visibleRegion;
+		} else {
+			image_size.width = g_display.pixel_xres;
+			image_size.height = g_display.pixel_yres;
+		}
+
 		// Free the mode list now.
 		delete [] mode_props;
 
@@ -1330,8 +1342,6 @@ VkResult VulkanContext::CreateSurface(WindowSystem winsys, void *data1, void *da
 		}
 	
 		// Finally, create the vulkan surface.
-		image_size.width = g_display.pixel_xres;
-		image_size.height = g_display.pixel_yres;
 
 		display.displayMode = display_mode;
 		display.imageExtent = image_size;
