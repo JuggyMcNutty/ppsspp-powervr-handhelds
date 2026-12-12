@@ -147,6 +147,17 @@ VkResult FrameData::QueuePresent(VulkanContext *vulkan, FrameDataShared &shared)
 		}
 	}
 
+#if defined(VK_USE_PLATFORM_DISPLAY_KHR)
+	// The PowerVR VK_KHR_display WSI (Rogue DDK 1.19 on the Allwinner A133 handhelds) flips the display plane to
+	// the presented image without waiting for pWaitSemaphores, so the panel shows frames that are still being
+	// rendered: on fast camera motion, a visible stutter that GL doesn't have. Measured with the frame on screen
+	// re-hashed every ms: 45-85 of 600 frames were still changing while shown, 0 with this wait. The present
+	// is from the render thread, which owns the queue here, and it costs no emulation speed on that device.
+	if (vulkan->GetWindowSystem() == WINDOWSYSTEM_DISPLAY &&
+		vulkan->GetPhysicalDeviceProperties().properties.vendorID == VULKAN_VENDOR_IMGTEC) {
+		vkQueueWaitIdle(vulkan->GetGraphicsQueue());
+	}
+#endif
 	return vkQueuePresentKHR(vulkan->GetGraphicsQueue(), &present);
 }
 
