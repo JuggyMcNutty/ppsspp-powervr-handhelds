@@ -229,9 +229,10 @@ if(USE_MINIUPNPC)
 		endif()
 		if(WIN32)
 			add_compile_definitions(WIN32 MINIUPNP_EXPORTS)
-		else()
-			add_compile_options(-fPIC)
 		endif()
+		# miniupnpc is linked into Core, so it needs no -fPIC of its own (CMAKE_POSITION_INDEPENDENT_CODE
+		# still applies). This used to be add_compile_options(-fPIC), which reached every Core source:
+		# in a PIE executable that keeps GCC from inlining calls between Core's global functions.
 
 		add_compile_definitions(WITH_UPNP MINIUPNP_STATICLIB)
 		set(MINIUPNP_DIR "${CMAKE_SOURCE_DIR}/ext/miniupnp/miniupnpc")
