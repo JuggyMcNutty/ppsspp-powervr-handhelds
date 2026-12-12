@@ -461,6 +461,13 @@ if(MOBILE_DEVICE)
 	add_compile_definitions(MOBILE_DEVICE)
 endif()
 
+# SDL frontend on handhelds whose OS drives the emulator from outside (spruceOS etc.): SIGUSR1 saves
+# state and quits, SIGUSR2 opens the pause menu, and the gamepad's guide button is left to the OS.
+option(HANDHELD_SIGNALS "SDL: SIGUSR1 save-and-quit / SIGUSR2 pause menu for handheld frontends" OFF)
+if(HANDHELD_SIGNALS)
+	add_compile_definitions(PPSSPP_HANDHELD_SIGNALS)
+endif()
+
 if(NOT CMAKE_BUILD_TYPE)
 	message(STATUS "No build type selected, default to Release")
 	set(CMAKE_BUILD_TYPE "Release")

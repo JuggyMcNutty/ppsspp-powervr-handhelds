@@ -574,6 +574,14 @@ OpenGLContext::OpenGLContext(bool canChangeSwapInterval) : renderManager_(frameT
 	caps_.dualSourceBlend = gl_extensions.ARB_blend_func_extended || gl_extensions.EXT_blend_func_extended;
 	caps_.anisoSupported = gl_extensions.EXT_texture_filter_anisotropic;
 	caps_.framebufferCopySupported = gl_extensions.OES_copy_image || gl_extensions.NV_copy_image || gl_extensions.EXT_copy_image || gl_extensions.ARB_copy_image;
+#if defined(USING_GLES2) && !PPSSPP_PLATFORM(IOS)
+	// PowerVR GE8300 (Allwinner A133 Linux BSP) lists a copy_image extension but its EGL hands back no
+	// entry point for it, and GLQueueRunner::PerformCopy calls straight through glCopyImageSubDataOES.
+	if (caps_.framebufferCopySupported && !glCopyImageSubDataOES) {
+		WARN_LOG(Log::G3D, "copy_image extension reported, but glCopyImageSubDataOES is missing - not using it");
+		caps_.framebufferCopySupported = false;
+	}
+#endif
 	caps_.framebufferBlitSupported = gl_extensions.blitFramebuffer || gl_extensions.NV_framebuffer_blit;
 	caps_.framebufferDepthBlitSupported = caps_.framebufferBlitSupported;
 	caps_.framebufferStencilBlitSupported = caps_.framebufferBlitSupported;

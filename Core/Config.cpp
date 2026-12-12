@@ -676,6 +676,12 @@ static int DefaultGPUBackend() {
 	return (int)GPUBackend::METAL;
 #endif
 
+#if PPSSPP_PLATFORM(LINUX) && defined(VK_USE_PLATFORM_DISPLAY_KHR) && !defined(VK_USE_PLATFORM_XLIB_KHR) && !defined(VK_USE_PLATFORM_WAYLAND_KHR)
+	// Builds for windowless handhelds that present through VK_KHR_display (fbdev PowerVR, ...): their GL
+	// drivers tend to be the weaker ones, and the Vulkan path is the one those builds exist for.
+	return (int)GPUBackend::VULKAN;
+#endif
+
 	// TODO: On some additional Linux platforms, we should also default to Vulkan.
 	return (int)GPUBackend::OPENGL;
 }

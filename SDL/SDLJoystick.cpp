@@ -143,7 +143,12 @@ InputKeyCode SDLJoystick::getKeycodeForButton(SDL_GamepadButton button) {
 	case SDL_GAMEPAD_BUTTON_BACK:
 		return NKCODE_BUTTON_9; // select button
 	case SDL_GAMEPAD_BUTTON_GUIDE:
+#ifdef PPSSPP_HANDHELD_SIGNALS
+		// The handheld's OS owns the menu/home button and opens our pause menu with SIGUSR2.
+		return NKCODE_UNKNOWN;
+#else
 		return NKCODE_BACK; // pause menu
+#endif
 	case SDL_GAMEPAD_BUTTON_LEFT_STICK:
 		return NKCODE_BUTTON_THUMBL;
 	case SDL_GAMEPAD_BUTTON_RIGHT_STICK:

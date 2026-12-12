@@ -73,6 +73,10 @@ SDLJoystick *joystick = NULL;
 #include "Core/System.h"
 #include "Core/Core.h"
 #include "Core/Config.h"
+#ifdef PPSSPP_HANDHELD_SIGNALS
+#include "Core/SaveState.h"
+#include "Core/ELF/ParamSFO.h"
+#endif
 #include "Core/ConfigValues.h"
 #include "Core/HLE/sceUsbMic.h"
 #include "UI/AudioCommon.h"
@@ -107,6 +111,57 @@ static double g_lastCursorMoveTime = 0.0;
 
 static bool g_QuitRequested = false;
 static bool g_RestartRequested = false;
+
+#ifdef PPSSPP_HANDHELD_SIGNALS
+// Hooks for handheld frontends (spruceOS and friends), which drive the emulator from outside:
+//   SIGUSR1: save state to the current slot, then quit (game switcher, power button).
+//   SIGUSR2: open the pause menu (the OS-owned home/menu button).
+static volatile sig_atomic_t g_sigSaveAndQuit = 0;
+static volatile sig_atomic_t g_sigPauseMenu = 0;
+static bool g_saveAndQuitPending = false;
+
+static void HandheldSignalHandler(int sig) {
+	if (sig == SIGUSR1)
+		g_sigSaveAndQuit = 1;
+	else if (sig == SIGUSR2)
+		g_sigPauseMenu = 1;
+}
+
+static void InstallHandheldSignalHandlers() {
+	struct sigaction sa{};
+	sa.sa_handler = &HandheldSignalHandler;
+	sa.sa_flags = SA_RESTART;
+	sigemptyset(&sa.sa_mask);
+	sigaction(SIGUSR1, &sa, nullptr);
+	sigaction(SIGUSR2, &sa, nullptr);
+}
+
+// Called from the SDL main thread's event loop.
+static void ProcessHandheldSignals() {
+	if (g_sigSaveAndQuit) {
+		g_sigSaveAndQuit = 0;
+		if (g_saveAndQuitPending) {
+			// Asked twice: don't wait for the save any longer.
+			g_QuitRequested = true;
+		} else if (PSP_IsInited() && (GetUIState() == UISTATE_INGAME || GetUIState() == UISTATE_PAUSEMENU)) {
+			INFO_LOG(Log::System, "SIGUSR1: saving state to slot %d, then quitting", g_Config.iCurrentStateSlot);
+			g_saveAndQuitPending = true;
+			SaveState::SaveSlot(SaveState::GetGamePrefix(g_paramSFO), g_Config.iCurrentStateSlot,
+				[](SaveState::Status status, std::string_view message, std::string_view) {
+					if (status == SaveState::Status::FAILURE)
+						ERROR_LOG(Log::System, "SIGUSR1: save state failed: %.*s", (int)message.size(), message.data());
+					g_QuitRequested = true;
+				});
+		} else {
+			g_QuitRequested = true;
+		}
+	}
+	if (g_sigPauseMenu) {
+		g_sigPauseMenu = 0;
+		System_PostUIMessage(UIMessage::REQUEST_GAME_PAUSE);
+	}
+}
+#endif
 
 static int g_DesktopWidth = 0;
 static int g_DesktopHeight = 0;
@@ -2107,6 +2162,9 @@ int main(int argc, char *argv[]) {
 	if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
 		perror("Unable to ignore SIGPIPE");
 	}
+#ifdef PPSSPP_HANDHELD_SIGNALS
+	InstallHandheldSignalHandlers();
+#endif
 #endif // HAVE_LIBNX
 
 	PROFILE_INIT();
@@ -2612,6 +2670,9 @@ int main(int argc, char *argv[]) {
 				} while (SDL_PollEvent(&event));
 			}
 
+#ifdef PPSSPP_HANDHELD_SIGNALS
+			ProcessHandheldSignals();
+#endif
 			if (g_QuitRequested || g_RestartRequested)
 				break;
 
@@ -2646,6 +2707,9 @@ int main(int argc, char *argv[]) {
 					ProcessSDLEvent(window, event, &inputTracker);
 				}
 			}
+#ifdef PPSSPP_HANDHELD_SIGNALS
+			ProcessHandheldSignals();
+#endif
 			if (g_QuitRequested || g_RestartRequested)
 				break;
 
