@@ -1,5 +1,12 @@
 #!/bin/sh
-# bench.sh -- uncapped headless benchmark of one or more PPSSPPHeadless builds on the device.
+# bench.sh -- benchmark one or more builds of the real frontend (PPSSPPSDL_TrimUI) on the device.
+#
+# Each run starts the frontend fullscreen on a savestate, at normal speed (FIFO, the game's own frame
+# pacing, presenting to the panel), records --profile-log, and stops it after a fixed wall time. Speed is
+# the emulated time the frame profiler counted (vblanks x 1001/60000 s) over the wall time, from SKIP
+# seconds after the start (state load, first JIT and pipeline compiles): 1.00 = full speed, lower is
+# slower than a PSP. It can't exceed about 1.00, so headroom shows as frame times instead (p50/p95).
+# (Headless was dropped: its offscreen presents and missing pacing didn't match what the player sees.)
 #
 #   bench.sh [options] SETFILE BIN[=LABEL[@INI]] [BIN[=LABEL[@INI]]...]
 #   bench.sh stop          stop a running bench (and everything it started), resume spruce's menu
@@ -7,24 +14,26 @@
 #   @INI gives that entry its own config instead of -c (to compare settings with the same binary).
 #
 #   -r N        rounds (default 3); the builds alternate within each round, so drift hits them evenly
-#   -t SECS     emulated seconds per run, counted from the state load (default 20)
-#   -c INI      config appended over headless's test defaults (default: the live ppsspp.ini)
+#   -t SECS     wall seconds measured per run, after the skip (default 25)
+#   -s SECS     wall seconds skipped after the start (default 12)
+#   -c INI      config for the run (default: the live ppsspp.ini), appended with --appendconfig
 #   -g BACKEND  --graphics= backend (default vulkan)
 #   -k KHZ      CPU clock (default 1800000); all four cores are brought online
 #   -b KB       hold a ballast so the system has KB of MemTotal (1 GB retail: 1000000); 0 = none
 #   -m KB       min_free_kbytes while the ballast is held (default 3456)
 #   -o DIR      results directory (default /mnt/SDCARD/bench/<date>)
-#   -a "ARGS"   extra PPSSPPHeadless arguments for every run (--cpu-mhz=0, --enable-config-bool=...)
-#   -p          also write a --profile-log per run (costs a little time)
+#   -a "ARGS"   extra frontend arguments for every run (--cpu-mhz=0, --enable-config-bool=...)
 #   -w MC       before each run, wait until the CPU is below MC millidegrees (e.g. 60000; default off),
 #               so every run starts from the same temperature
 #
 # SETFILE has one game per line: NAME<TAB>ISO<TAB>STATE[<TAB>ARGS] ('#' comments). ARGS are extra
-# PPSSPPHeadless arguments for that game, like --press=0:0x4000:60 (hold X from the load on). Each run writes a line to
-# DIR/results.tsv (header below) and its stderr to DIR/logs/. Summarize with benchcmp.py on the host.
+# frontend arguments for that game. Runs use HOME=/mnt/SDCARD/bench/home (mkstate.sh's), not the
+# player's config. Each run writes a line to DIR/results.tsv (header below), and its log and
+# profile to DIR/logs/. Summarize with benchcmp.py on the host.
 #
 # Columns: label game round emu_s wall_s fps user_s sys_s maxrss_kb memavail_min_kb pswpin pswpout
-#          temp_max_mc freq_min_khz online_ok gpu_avg gpu3d_avg rc
+#          temp_max_mc freq_min_khz online_ok gpu_avg ms_p95 rc
+# (emu_s / wall_s is the speed, fps the host frames per second, ms_p95 the 95th percentile frame time.)
 set -u
 DIR="$(cd "$(dirname "$0")" && pwd)"
 PIDFILE=/tmp/bench.pid
@@ -55,7 +64,8 @@ if [ "${BENCH_PGRP:-}" != 1 ]; then
 fi
 echo $$ >"$PIDFILE"
 ROUNDS=3
-EMU=20
+EMU=25
+SKIP=12
 INI=/mnt/SDCARD/Saves/.config/ppsspp/PSP/SYSTEM/ppsspp.ini
 GFX=vulkan
 KHZ=1800000
@@ -63,12 +73,11 @@ BALLAST=0
 MINFREE=3456
 OUT=""
 EXTRA=""
-PROFILE=0
 COOL=0
-while getopts "r:t:c:g:k:b:m:o:a:pw:" o; do
+while getopts "r:t:s:c:g:k:b:m:o:a:w:" o; do
 	case $o in
-	r) ROUNDS=$OPTARG ;; t) EMU=$OPTARG ;; c) INI=$OPTARG ;; g) GFX=$OPTARG ;; k) KHZ=$OPTARG ;;
-	b) BALLAST=$OPTARG ;; m) MINFREE=$OPTARG ;; o) OUT=$OPTARG ;; a) EXTRA=$OPTARG ;; p) PROFILE=1 ;; w) COOL=$OPTARG ;;
+	r) ROUNDS=$OPTARG ;; t) EMU=$OPTARG ;; s) SKIP=$OPTARG ;; c) INI=$OPTARG ;; g) GFX=$OPTARG ;; k) KHZ=$OPTARG ;;
+	b) BALLAST=$OPTARG ;; m) MINFREE=$OPTARG ;; o) OUT=$OPTARG ;; a) EXTRA=$OPTARG ;; w) COOL=$OPTARG ;;
 	*)
 		sed -n '2,20p' "$0"; exit 2
 		;;
@@ -86,7 +95,8 @@ SET=$1; shift
 mkdir -p "$OUT/logs"
 # The builds, kept apart from "$@", which the loop below reuses for word splitting. No spaces in paths.
 BUILDS="$*"
-export LD_LIBRARY_PATH=/usr/trimui/lib:/usr/lib:/lib
+export LD_LIBRARY_PATH="/usr/trimui/lib:/usr/lib:/lib:$DIR"
+export HOME=/mnt/SDCARD/bench/home
 # The config is copied, so the live one can change during a long run without affecting it.
 cp "$INI" "$OUT/config.ini"
 
@@ -138,12 +148,12 @@ if [ "$BALLAST" != 0 ]; then
 fi
 
 {
-	echo "# $(date) khz=$KHZ gfx=$GFX emu=$EMU rounds=$ROUNDS ballast=$BALLAST cool=$COOL extra=$EXTRA"
+	echo "# frontend $(date) khz=$KHZ gfx=$GFX wall=$EMU skip=$SKIP rounds=$ROUNDS ballast=$BALLAST cool=$COOL extra=$EXTRA"
 	echo "# kernel $(uname -v) fw $(cat /etc/version 2>/dev/null)"
 	echo "# $(grep -E 'MemTotal|MemAvailable' /proc/meminfo | tr -s ' ' | tr '\n' ' ')"
 	for b in $BUILDS; do echo "# build ${b#*=}: $(md5sum "${b%%=*}" | cut -c1-12) $(ls -l "${b%%=*}" | awk '{print $5}')"; done
 	for b in $BUILDS; do case "$b" in (*@*) echo "# config ${b#*@}: $(grep -E '^(CPUSpeed|SkipGPUReadbackMode|InflightFrames|AnisotropyLevel|MultiThreading|SeparateSASThread|GraphicsBackend) ' "${b#*@}" | tr -s ' ' | tr '\n' ';')" ;; esac; done
-	printf 'label\tgame\tround\temu_s\twall_s\tfps\tuser_s\tsys_s\tmaxrss_kb\tmemavail_min_kb\tpswpin\tpswpout\ttemp_max_mc\tfreq_min_khz\tonline_ok\tgpu_avg\tgpu3d_avg\trc\n'
+	printf 'label\tgame\tround\temu_s\twall_s\tfps\tuser_s\tsys_s\tmaxrss_kb\tmemavail_min_kb\tpswpin\tpswpout\ttemp_max_mc\tfreq_min_khz\tonline_ok\tgpu_avg\tms_p95\trc\n'
 } >"$OUT/results.tsv"
 
 sample() { # one line every 0.5 s: memavail temp freq online gpu3d geom
@@ -174,8 +184,7 @@ while [ $r -le "$ROUNDS" ]; do
 				;;
 			esac
 			LOG="$OUT/logs/$LABEL.$NAME.$r"
-			PROF=""
-			[ "$PROFILE" = 1 ] && PROF="--profile-log=$LOG.prof"
+			rm -f "$LOG.prof"
 			if [ "$COOL" != 0 ]; then
 				i=0
 				while [ "$(cat /sys/class/thermal/thermal_zone0/temp)" -ge "$COOL" ] && [ $i -lt 300 ]; do
@@ -183,49 +192,85 @@ while [ $r -le "$ROUNDS" ]; do
 					i=$((i + 1))
 				done
 			fi
-			sync
-			echo 3 >/proc/sys/vm/drop_caches # every run reads the disc and caches cold
+			# No drop_caches: cold, the frontend spent over 30 s re-reading itself, its assets and fonts
+			# from the SD card. Warm caches are what a player has after the first launch anyway.
 			set -- $(vmstat_swap)
 			SI0=$1
 			SO0=$2
 			sample >"$LOG.samples" &
 			SAMPLER=$!
 			# shellcheck disable=SC2086
-			busybox time -f "TIME %e %U %S %M" "$BIN" "$ISO" --graphics="$GFX" --appendconfig="$CFG" \
-				--state="$STATE" --timeout-emulated="$EMU" --timeout-wall=$((EMU * 10 + 60)) --frame-stats \
-				$PROF $EXTRA $GARGS </dev/null >"$LOG.out" 2>"$LOG.err"
-			RC=$?
+			(cd "$(dirname "$BIN")" && exec busybox time -f "TIME %e %U %S %M" "$BIN" "$ISO" --fullscreen \
+				--graphics="$GFX" --appendconfig="$CFG" --state="$STATE" --profile-log="$LOG.prof" \
+				$EXTRA $GARGS </dev/null >"$LOG.out" 2>"$LOG.err") &
+			RUNNER=$!
+			# Wait for the game: the profile log's first frame (state loaded and running), up to 90 s.
+			i=0
+			while ! grep -q '^{"f"' "$LOG.prof" 2>/dev/null && kill -0 $RUNNER 2>/dev/null && [ $i -lt 180 ]; do
+				sleep 0.5
+				i=$((i + 1))
+			done
+			# SKIP and the measured window run from the first frame. The log's t counts from the profiler's
+			# start, a little before it, so the awk below measures [first + SKIP, first + SKIP + EMU] by t.
+			sleep $((SKIP + EMU + 2))
+			# The frontend has no timeout. Stop it with SIGTERM (not spruce's SIGUSR1, which would save):
+			# it's busybox time's only child, so find it by parent PID rather than by name.
+			EMUPID=$(awk -v pp=$RUNNER '$1 == "PPid:" && $2 == pp { split(FILENAME, a, "/"); print a[3] }' /proc/[0-9]*/status 2>/dev/null | head -1)
+			[ -n "$EMUPID" ] && kill -TERM "$EMUPID" 2>/dev/null
+			i=0
+			while kill -0 $RUNNER 2>/dev/null && [ $i -lt 20 ]; do
+				sleep 0.5
+				i=$((i + 1))
+			done
+			[ -n "$EMUPID" ] && kill -KILL "$EMUPID" 2>/dev/null
+			wait $RUNNER 2>/dev/null
+			# Ended by us: 0. A crash before the end shows as an early last frame (see below).
+			RC=0
 			kill $SAMPLER 2>/dev/null
 			wait $SAMPLER 2>/dev/null
 			SAMPLER=""
 			set -- $(vmstat_swap)
 			SI=$(($1 - SI0))
 			SO=$(($2 - SO0))
-			# "Frame stats: N flips in S emulated seconds, wall W s, ..." (wall from process start), and with
-			# the trimui headless patch "Frame stats: S emulated seconds took W s of wall time from the load",
-			# which leaves out boot and state load. The second is used when present.
-			FS=$(grep -h 'flips in' "$LOG.out" "$LOG.err" | head -1)
-			FT=$(grep -h 'of wall time from the load' "$LOG.out" "$LOG.err" | head -1)
-			EMUS=$(echo "$FS" | sed -n 's/.*flips in \([0-9.]*\) emulated.*/\1/p')
-			WALL=$(echo "$FS" | sed -n 's/.*wall \([0-9.]*\)s.*/\1/p')
-			if [ -n "$FT" ]; then
-				WALL=$(echo "$FT" | sed -n 's/.*took \([0-9.]*\)s of wall.*/\1/p')
-			fi
-			FLIPS=$(echo "$FS" | sed -n 's/.*stats: \([0-9]*\) flips.*/\1/p')
-			FPS=$(awk -v f="${FLIPS:-0}" -v e="${EMUS:-0}" 'BEGIN{ if (e > 0) printf "%.2f", f / e; else print "NA" }')
+			# From the profile log: frames after SKIP s, their vblanks (emulated time) and wall time.
+			# emu_s wall_s fps p95, or NA if the game crashed or never got going.
+			set -- $(awk -v skip="$SKIP" -v want="$EMU" '
+				/^\{"f"/ {
+					t = $0; sub(/.*"t":/, "", t); sub(/,.*/, "", t); t += 0
+					if (first == "") first = t
+					if (t < first + skip || t > first + skip + want) next
+					ms = $0; sub(/.*"ms":/, "", ms); ms += 0
+					v = 0
+					if (match($0, /"vblank":\[[0-9.]+,[0-9]+\]/)) { x = substr($0, RSTART, RLENGTH); sub(/.*,/, "", x); v = x + 0 }
+					if (n == 0) t0 = t
+					t1 = t; vb += v; fms[n++] = ms
+				}
+				END {
+					w = t1 - t0
+					if (n < 10 || w < want * 0.8) { print "NA NA NA NA"; exit }
+					# p95 of the frame times: sort a copy (busybox awk has no asort).
+					for (i = 0; i < n; i++) for (j = i + 1; j < n; j++) if (fms[j] < fms[i]) { x = fms[i]; fms[i] = fms[j]; fms[j] = x }
+					printf "%.3f %.3f %.2f %.1f\n", vb * 1001 / 60000, w, n / w, fms[int(n * 0.95)]
+				}' "$LOG.prof" 2>/dev/null)
+			EMUS=${1:-NA}
+			WALL=${2:-NA}
+			FPS=${3:-NA}
+			P95=${4:-NA}
 			set -- $(grep -h '^TIME' "$LOG.err" | tail -1)
 			US=${3:-NA}
 			SY=${4:-NA}
 			RSS=${5:-NA}
-			STATS=$(awk '
-				{ if (NR == 1 || $1 < ma) ma = $1; if ($2 > tp) tp = $2; if (NR == 1 || $3 < fq) fq = $3
-				  if ($4 != "0-3") bad = 1; g3 += $5; ge += $6; n++ }
-				END { if (n == 0) { print "NA NA NA NA NA NA"; exit }
-				      printf "%d %d %d %d %.1f %.1f\n", ma, tp, fq, bad ? 0 : 1, g3 / n, ge / n }' "$LOG.samples")
+			# The samples of the measured window only (2 per second, after SKIP).
+			STATS=$(awk -v from=$((SKIP * 2)) '
+				NR <= from { next }
+				{ if (n == 0 || $1 < ma) ma = $1; if ($2 > tp) tp = $2; if (n == 0 || $3 < fq) fq = $3
+				  if ($4 != "0-3") bad = 1; g3 += $5; n++ }
+				END { if (n == 0) { print "NA NA NA NA NA"; exit }
+				      printf "%d %d %d %d %.1f\n", ma, tp, fq, bad ? 0 : 1, g3 / n }' "$LOG.samples")
 			set -- $STATS
 			printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
 				"$LABEL" "$NAME" "$r" "${EMUS:-NA}" "${WALL:-NA}" "$FPS" "$US" "$SY" "$RSS" "$1" "$SI" "$SO" \
-				"$2" "$3" "$4" "$5" "$6" "$RC" | tee -a "$OUT/results.tsv"
+				"$2" "$3" "$4" "$5" "$P95" "$RC" | tee -a "$OUT/results.tsv"
 		done
 	done
 	r=$((r + 1))
