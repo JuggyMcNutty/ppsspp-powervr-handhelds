@@ -28,8 +28,10 @@ have=$(grep -m1 -aoE 'v[0-9]+\.[0-9]+-[0-9]+-g[0-9a-f]+(-dirty)?' "$BIN" || true
 	echo "binary is $have, checkout is $want: rebuild" >&2; exit 1
 }
 
-deps=$(readelf -d "$BIN" | awk '/NEEDED/{gsub(/[][]/, "", $5); print $5}' | sort | tr '\n' ' ')
-allowed="ld-linux-aarch64.so.1 libEGL.so.1 libGLESv2.so.2 libc.so.6 libdl.so.2 libm.so.6 libpthread.so.0 librt.so.1 "
+# Both lists sorted the same way (LC_ALL=C), so the comparison doesn't depend on the locale's collation.
+deps=$(readelf -d "$BIN" | awk '/NEEDED/{gsub(/[][]/, "", $5); print $5}' | LC_ALL=C sort | tr '\n' ' ')
+allowed=$(printf '%s\n' ld-linux-aarch64.so.1 libEGL.so.1 libGLESv2.so.2 libc.so.6 libdl.so.2 libm.so.6 \
+	libpthread.so.0 librt.so.1 | LC_ALL=C sort | tr '\n' ' ')
 [ "$deps" = "$allowed" ] || {
 	echo "unexpected dependencies: $deps" >&2; exit 1
 }
