@@ -12,6 +12,8 @@
 #   bench.sh stop          stop a running bench (and everything it started), resume spruce's menu
 #
 #   @INI gives that entry its own config instead of -c (to compare settings with the same binary).
+#   -e LABEL=VAR=VALUE  set an environment variable for that label's runs only (repeatable), e.g.
+#               -e nowait=PPSSPP_NO_PRESENT_WAIT=1
 #
 #   -r N        rounds (default 3); the builds alternate within each round, so drift hits them evenly
 #   -t SECS     wall seconds measured per run, after the skip (default 25)
@@ -74,10 +76,11 @@ MINFREE=3456
 OUT=""
 EXTRA=""
 COOL=0
-while getopts "r:t:s:c:g:k:b:m:o:a:w:" o; do
+ENVS=""
+while getopts "r:t:s:c:g:k:b:m:o:a:w:e:" o; do
 	case $o in
 	r) ROUNDS=$OPTARG ;; t) EMU=$OPTARG ;; s) SKIP=$OPTARG ;; c) INI=$OPTARG ;; g) GFX=$OPTARG ;; k) KHZ=$OPTARG ;;
-	b) BALLAST=$OPTARG ;; m) MINFREE=$OPTARG ;; o) OUT=$OPTARG ;; a) EXTRA=$OPTARG ;; w) COOL=$OPTARG ;;
+	b) BALLAST=$OPTARG ;; m) MINFREE=$OPTARG ;; o) OUT=$OPTARG ;; a) EXTRA=$OPTARG ;; w) COOL=$OPTARG ;; e) ENVS="$ENVS $OPTARG" ;;
 	*)
 		sed -n '2,20p' "$0"; exit 2
 		;;
@@ -148,7 +151,7 @@ if [ "$BALLAST" != 0 ]; then
 fi
 
 {
-	echo "# frontend $(date) khz=$KHZ gfx=$GFX wall=$EMU skip=$SKIP rounds=$ROUNDS ballast=$BALLAST cool=$COOL extra=$EXTRA"
+	echo "# frontend $(date) khz=$KHZ gfx=$GFX wall=$EMU skip=$SKIP rounds=$ROUNDS env=$ENVS ballast=$BALLAST cool=$COOL extra=$EXTRA"
 	echo "# kernel $(uname -v) fw $(cat /etc/version 2>/dev/null)"
 	echo "# $(grep -E 'MemTotal|MemAvailable' /proc/meminfo | tr -s ' ' | tr '\n' ' ')"
 	for b in $BUILDS; do echo "# build ${b#*=}: $(md5sum "${b%%=*}" | cut -c1-12) $(ls -l "${b%%=*}" | awk '{print $5}')"; done
@@ -200,7 +203,10 @@ while [ $r -le "$ROUNDS" ]; do
 			sample >"$LOG.samples" &
 			SAMPLER=$!
 			# shellcheck disable=SC2086
-			(cd "$(dirname "$BIN")" && exec busybox time -f "TIME %e %U %S %M" "$BIN" "$ISO" --fullscreen \
+			RUNENV=""
+			for e in $ENVS; do [ "${e%%=*}" = "$LABEL" ] && RUNENV="$RUNENV ${e#*=}"; done
+			# shellcheck disable=SC2086
+			(cd "$(dirname "$BIN")" && exec env $RUNENV busybox time -f "TIME %e %U %S %M" "$BIN" "$ISO" --fullscreen \
 				--graphics="$GFX" --appendconfig="$CFG" --state="$STATE" --profile-log="$LOG.prof" \
 				$EXTRA $GARGS </dev/null >"$LOG.out" 2>"$LOG.err") &
 			RUNNER=$!

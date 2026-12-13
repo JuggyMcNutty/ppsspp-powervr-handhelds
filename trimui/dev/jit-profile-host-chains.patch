@@ -1,5 +1,14 @@
+Measurement only, kept out of the branch. Apply with git apply in a copy of the tree.
+
+--jit-profile additions:
+- Host functions in a stripped PIE are named MODULE+0xOFFSET (resolve with devtools/jitprof_symbolize.py).
+- PPSSPP_JIT_PROFILE_CHAINS=1: each host sample also records its frame-pointer call chain (ARM64 Linux),
+  for inclusive per-function time.
+- PPSSPP_JIT_PROFILE_AFTER=SECONDS: write the report after that long, while running. The SDL frontend
+  crashes on exit with the profiler on, before the report would be written.
+
 diff --git a/Core/MIPS/IR/IRNativeCommon.cpp b/Core/MIPS/IR/IRNativeCommon.cpp
-index 322f0d1861..abcf863192 100644
+index 322f0d1861..930c77285c 100644
 --- a/Core/MIPS/IR/IRNativeCommon.cpp
 +++ b/Core/MIPS/IR/IRNativeCommon.cpp
 @@ -17,6 +17,7 @@
@@ -10,7 +19,24 @@ index 322f0d1861..abcf863192 100644
  #include <thread>
  #include <algorithm>
  #include "Common/File/FileUtil.h"
-@@ -656,6 +657,15 @@ void IRNativeJit::CollectProfileSamples() {
+@@ -606,6 +607,16 @@ void IRNativeJit::RunLoopUntil(u64 globalticks) {
+ 			profiling_ = false;
+ 		}
+ 		CollectProfileSamples();
++		// PPSSPP_JIT_PROFILE_AFTER=SECONDS: write the report and stop sampling after that long, while
++		// the game is still running. In the SDL frontend the emulator thread is gone before the JIT is
++		// shut down, and the sampler signalling it then crashed the exit before the report was written.
++		static const char *after = getenv("PPSSPP_JIT_PROFILE_AFTER");
++		static double profileStart = time_now_d();
++		if (after && time_now_d() - profileStart >= atof(after)) {
++			JitProfiler::Stop();
++			WriteProfileReport();
++			profiling_ = false;
++		}
+ 	}
+ 
+ 	PROFILE_THIS_SCOPE("jit");
+@@ -656,6 +667,15 @@ void IRNativeJit::CollectProfileSamples() {
  		const int offset = backend_->OffsetFromCodePtr((const u8 *)s.pc);
  		if (offset < 0) {
  			hostProfile_[s.pc]++;
@@ -26,7 +52,7 @@ index 322f0d1861..abcf863192 100644
  			continue;
  		}
  		const int blockNum = FindBlockByCodeOffset(offset);
-@@ -784,8 +794,19 @@ void IRNativeJit::WriteProfileReport() {
+@@ -784,8 +804,19 @@ void IRNativeJit::WriteProfileReport() {
  	for (const auto &it : fixedCodeByLabel_)
  		fprintf(f, "  %5.1f%% %s\n", 100.0 * it.second / total, it.first.c_str());
  	fprintf(f, "Outside JIT code:\n");

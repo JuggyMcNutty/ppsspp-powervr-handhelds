@@ -104,5 +104,5 @@ echo "--- highest symbol versions:"
 readelf -V "$MAIN" | grep -oE "(GLIBC|GLIBCXX|CXXABI)_[0-9.]+" | sort -uV | tail -3
 ls -la "$DIST"
 for f in "$DIST"/PPSSPPSDL_TrimUI "$DIST"/PPSSPPHeadless; do
-	[ -f "$f" ] && aarch64-linux-size "$f"
+	if [ -f "$f" ]; then aarch64-linux-size "$f"; fi
 done
