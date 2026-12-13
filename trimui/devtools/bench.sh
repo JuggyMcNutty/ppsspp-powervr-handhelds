@@ -2,6 +2,7 @@
 # bench.sh -- uncapped headless benchmark of one or more PPSSPPHeadless builds on the device.
 #
 #   bench.sh [options] SETFILE BIN[=LABEL[@INI]] [BIN[=LABEL[@INI]]...]
+#   bench.sh stop          stop a running bench (and everything it started), resume spruce's menu
 #
 #   @INI gives that entry its own config instead of -c (to compare settings with the same binary).
 #
@@ -26,19 +27,61 @@
 #          temp_max_mc freq_min_khz online_ok gpu_avg gpu3d_avg rc
 set -u
 DIR="$(cd "$(dirname "$0")" && pwd)"
-ROUNDS=3; EMU=20; INI=/mnt/SDCARD/Saves/.config/ppsspp/PSP/SYSTEM/ppsspp.ini; GFX=vulkan; KHZ=1800000
-BALLAST=0; MINFREE=3456; OUT=""; EXTRA=""; PROFILE=0; COOL=0
+PIDFILE=/tmp/bench.pid
+if [ "${1:-}" = stop ]; then
+	# The run's processes are in their own process group (see below); TERM to the group stops the
+	# emulator mid-run too, and the leader's trap then resumes the menu and frees the ballast.
+	[ -f "$PIDFILE" ] || {
+		echo "no bench running"; exit 0
+	}
+	P=$(cat "$PIDFILE")
+	kill -TERM -"$P" 2>/dev/null || kill -TERM "$P" 2>/dev/null
+	i=0
+	while kill -0 "$P" 2>/dev/null && [ $i -lt 20 ]; do
+		sleep 0.5
+		i=$((i + 1))
+	done
+	kill -KILL -"$P" 2>/dev/null
+	rm -f "$PIDFILE"
+	for p in $(pgrep -f 'spruce/scripts/principal.sh') $(pgrep -f 'MainUI'); do kill -CONT "$p" 2>/dev/null; done
+	for p in $(pgrep -f '/ballast'); do kill -TERM "$p" 2>/dev/null; done
+	echo "stopped"
+	exit 0
+fi
+# Run as the leader of a process group of our own, so "bench.sh stop" (or a TERM to the group) reaches
+# the pipeline subshell and the emulator as well as this shell.
+if [ "${BENCH_PGRP:-}" != 1 ]; then
+	BENCH_PGRP=1 exec setsid sh "$0" "$@"
+fi
+echo $$ >"$PIDFILE"
+ROUNDS=3
+EMU=20
+INI=/mnt/SDCARD/Saves/.config/ppsspp/PSP/SYSTEM/ppsspp.ini
+GFX=vulkan
+KHZ=1800000
+BALLAST=0
+MINFREE=3456
+OUT=""
+EXTRA=""
+PROFILE=0
+COOL=0
 while getopts "r:t:c:g:k:b:m:o:a:pw:" o; do
 	case $o in
 	r) ROUNDS=$OPTARG ;; t) EMU=$OPTARG ;; c) INI=$OPTARG ;; g) GFX=$OPTARG ;; k) KHZ=$OPTARG ;;
 	b) BALLAST=$OPTARG ;; m) MINFREE=$OPTARG ;; o) OUT=$OPTARG ;; a) EXTRA=$OPTARG ;; p) PROFILE=1 ;; w) COOL=$OPTARG ;;
-	*) sed -n '2,20p' "$0"; exit 2 ;;
+	*)
+		sed -n '2,20p' "$0"; exit 2
+		;;
 	esac
 done
 shift $((OPTIND - 1))
-[ $# -ge 2 ] || { sed -n '2,20p' "$0"; exit 2; }
+[ $# -ge 2 ] || {
+	sed -n '2,20p' "$0"; exit 2
+}
 SET=$1; shift
-[ -f "$SET" ] || { echo "no set file $SET" >&2; exit 2; }
+[ -f "$SET" ] || {
+	echo "no set file $SET" >&2; exit 2
+}
 [ -n "$OUT" ] || OUT=/mnt/SDCARD/bench/$(date +%Y%m%d-%H%M%S)
 mkdir -p "$OUT/logs"
 # The builds, kept apart from "$@", which the loop below reuses for word splitting. No spaces in paths.
@@ -47,25 +90,50 @@ export LD_LIBRARY_PATH=/usr/trimui/lib:/usr/lib:/lib
 # The config is copied, so the live one can change during a long run without affecting it.
 cp "$INI" "$OUT/config.ini"
 
-sh "$DIR/cpu.sh" "$KHZ" >/dev/null || exit 1
-# Keep it pinned: spruce's menu loop resets the governor and the cores.
-( while :; do sleep 2; sh "$DIR/cpu.sh" "$KHZ" >/dev/null 2>&1; done ) &
-PINNER=$!
+# spruce's menu loop (principal.sh) calls set_smart on every pass, which drops the CPU to its menu
+# clock with cores 1 and 2 offline, and PyUI (MainUI) polls in the background. Both are stopped
+# (SIGSTOP) for the run and resumed on exit, as run.sh does for MainUI.
+FROZEN=""
+for p in $(pgrep -f 'spruce/scripts/principal.sh') $(pgrep -f 'MainUI'); do
+	[ "$p" != $$ ] && kill -STOP "$p" 2>/dev/null && FROZEN="$FROZEN $p"
+done
+PINNER=""
 BPID=""
+SAMPLER=""
 cleanup() {
-	kill $PINNER 2>/dev/null
+	[ -n "$PINNER" ] && kill "$PINNER" 2>/dev/null
+	[ -n "$SAMPLER" ] && kill "$SAMPLER" 2>/dev/null
 	[ -n "$BPID" ] && kill "$BPID" 2>/dev/null && wait "$BPID" 2>/dev/null
-	[ -n "${SAMPLER:-}" ] && kill "$SAMPLER" 2>/dev/null
+	# shellcheck disable=SC2086
+	[ -n "$FROZEN" ] && kill -CONT $FROZEN 2>/dev/null
+	FROZEN=""
+	rm -f "$PIDFILE"
 }
-trap 'cleanup; exit 130' INT TERM
+# On a stop, take the whole group down: the loop runs in a pipeline subshell, and the emulator under it.
+trap 'trap - TERM; cleanup; kill -TERM -$$ 2>/dev/null; exit 130' INT TERM HUP
 trap cleanup EXIT
+
+sh "$DIR/cpu.sh" "$KHZ" >/dev/null || exit 1
+# Re-pin every 2 s anyway, in case something else (a watchdog, a hotkey) changes the clock or cores.
+(while :; do
+	sleep 2
+	sh "$DIR/cpu.sh" "$KHZ" >/dev/null 2>&1
+done) &
+PINNER=$!
 
 if [ "$BALLAST" != 0 ]; then
 	rm -f /tmp/ballast.pid
-	"$DIR/ballast" -t "$BALLAST" -m "$MINFREE" -p /tmp/ballast.pid > "$OUT/ballast.txt" 2>&1 &
+	"$DIR/ballast" -t "$BALLAST" -m "$MINFREE" -p /tmp/ballast.pid >"$OUT/ballast.txt" 2>&1 &
 	BPID=$!
-	i=0; while [ ! -f /tmp/ballast.pid ] && [ $i -lt 120 ]; do sleep 1; i=$((i + 1)); done
-	[ -f /tmp/ballast.pid ] || { echo "ballast failed:"; cat "$OUT/ballast.txt"; exit 1; }
+	i=0
+	while [ ! -f /tmp/ballast.pid ] && [ $i -lt 120 ]; do
+		sleep 1
+		i=$((i + 1))
+	done
+	[ -f /tmp/ballast.pid ] || {
+		echo "ballast failed:"
+		cat "$OUT/ballast.txt"; exit 1
+	}
 	cat "$OUT/ballast.txt"
 fi
 
@@ -76,9 +144,9 @@ fi
 	for b in $BUILDS; do echo "# build ${b#*=}: $(md5sum "${b%%=*}" | cut -c1-12) $(ls -l "${b%%=*}" | awk '{print $5}')"; done
 	for b in $BUILDS; do case "$b" in (*@*) echo "# config ${b#*@}: $(grep -E '^(CPUSpeed|SkipGPUReadbackMode|InflightFrames|AnisotropyLevel|MultiThreading|SeparateSASThread|GraphicsBackend) ' "${b#*@}" | tr -s ' ' | tr '\n' ';')" ;; esac; done
 	printf 'label\tgame\tround\temu_s\twall_s\tfps\tuser_s\tsys_s\tmaxrss_kb\tmemavail_min_kb\tpswpin\tpswpout\ttemp_max_mc\tfreq_min_khz\tonline_ok\tgpu_avg\tgpu3d_avg\trc\n'
-} > "$OUT/results.tsv"
+} >"$OUT/results.tsv"
 
-sample() {  # one line every 0.5 s: memavail temp freq online gpu3d geom
+sample() { # one line every 0.5 s: memavail temp freq online gpu3d geom
 	while :; do
 		ma=$(awk '/^MemAvailable/{print $2}' /proc/meminfo)
 		tp=$(cat /sys/class/thermal/thermal_zone0/temp)
@@ -96,25 +164,43 @@ r=1
 while [ $r -le "$ROUNDS" ]; do
 	grep -v '^#' "$SET" | grep -v '^[[:space:]]*$' | while IFS="$(printf '\t')" read -r NAME ISO STATE GARGS; do
 		for b in $BUILDS; do
-			BIN=${b%%=*}; LABEL=${b#*=}; [ "$LABEL" = "$b" ] && LABEL=$(basename "$BIN")
+			BIN=${b%%=*}
+			LABEL=${b#*=}
+			[ "$LABEL" = "$b" ] && LABEL=$(basename "$BIN")
 			CFG="$OUT/config.ini"
-			case "$LABEL" in (*@*) CFG=${LABEL#*@}; LABEL=${LABEL%%@*} ;; esac
+			case "$LABEL" in (*@*)
+				CFG=${LABEL#*@}
+				LABEL=${LABEL%%@*}
+				;;
+			esac
 			LOG="$OUT/logs/$LABEL.$NAME.$r"
-			PROF=""; [ "$PROFILE" = 1 ] && PROF="--profile-log=$LOG.prof"
+			PROF=""
+			[ "$PROFILE" = 1 ] && PROF="--profile-log=$LOG.prof"
 			if [ "$COOL" != 0 ]; then
 				i=0
-				while [ "$(cat /sys/class/thermal/thermal_zone0/temp)" -ge "$COOL" ] && [ $i -lt 300 ]; do sleep 2; i=$((i + 1)); done
+				while [ "$(cat /sys/class/thermal/thermal_zone0/temp)" -ge "$COOL" ] && [ $i -lt 300 ]; do
+					sleep 2
+					i=$((i + 1))
+				done
 			fi
-			sync; echo 3 > /proc/sys/vm/drop_caches  # every run reads the disc and caches cold
-			set -- $(vmstat_swap); SI0=$1; SO0=$2
-			sample > "$LOG.samples" & SAMPLER=$!
+			sync
+			echo 3 >/proc/sys/vm/drop_caches # every run reads the disc and caches cold
+			set -- $(vmstat_swap)
+			SI0=$1
+			SO0=$2
+			sample >"$LOG.samples" &
+			SAMPLER=$!
 			# shellcheck disable=SC2086
 			busybox time -f "TIME %e %U %S %M" "$BIN" "$ISO" --graphics="$GFX" --appendconfig="$CFG" \
 				--state="$STATE" --timeout-emulated="$EMU" --timeout-wall=$((EMU * 10 + 60)) --frame-stats \
-				$PROF $EXTRA $GARGS < /dev/null > "$LOG.out" 2> "$LOG.err"
+				$PROF $EXTRA $GARGS </dev/null >"$LOG.out" 2>"$LOG.err"
 			RC=$?
-			kill $SAMPLER 2>/dev/null; wait $SAMPLER 2>/dev/null; SAMPLER=""
-			set -- $(vmstat_swap); SI=$(($1 - SI0)); SO=$(($2 - SO0))
+			kill $SAMPLER 2>/dev/null
+			wait $SAMPLER 2>/dev/null
+			SAMPLER=""
+			set -- $(vmstat_swap)
+			SI=$(($1 - SI0))
+			SO=$(($2 - SO0))
 			# "Frame stats: N flips in S emulated seconds, wall W s, ..." (wall from process start), and with
 			# the trimui headless patch "Frame stats: S emulated seconds took W s of wall time from the load",
 			# which leaves out boot and state load. The second is used when present.
@@ -128,7 +214,9 @@ while [ $r -le "$ROUNDS" ]; do
 			FLIPS=$(echo "$FS" | sed -n 's/.*stats: \([0-9]*\) flips.*/\1/p')
 			FPS=$(awk -v f="${FLIPS:-0}" -v e="${EMUS:-0}" 'BEGIN{ if (e > 0) printf "%.2f", f / e; else print "NA" }')
 			set -- $(grep -h '^TIME' "$LOG.err" | tail -1)
-			US=${3:-NA}; SY=${4:-NA}; RSS=${5:-NA}
+			US=${3:-NA}
+			SY=${4:-NA}
+			RSS=${5:-NA}
 			STATS=$(awk '
 				{ if (NR == 1 || $1 < ma) ma = $1; if ($2 > tp) tp = $2; if (NR == 1 || $3 < fq) fq = $3
 				  if ($4 != "0-3") bad = 1; g3 += $5; ge += $6; n++ }
