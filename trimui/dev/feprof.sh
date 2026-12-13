@@ -11,12 +11,20 @@ for p in $(pgrep -f 'spruce/scripts/principal.sh') $(pgrep -f 'flip/bin/MainUI')
 sh /mnt/SDCARD/Emu/PSP/ppsspp2/cpu.sh 1800000 >/dev/null
 rm -f $D/$1.jit $D/$1.prof
 ./PPSSPPSDL_TrimUI "$2" --fullscreen --appendconfig=/mnt/SDCARD/bench/cfg/c0-r0.ini --state="$3" \
-	--jit-profile=$D/$1.jit --profile-log=$D/$1.prof > $D/$1.log 2>&1 &
+	--jit-profile=$D/$1.jit --profile-log=$D/$1.prof >$D/$1.log 2>&1 &
 P=$!
 sleep "$4"
 kill -TERM $P
-i=0; while kill -0 $P 2>/dev/null && [ $i -lt 30 ]; do sleep 0.5; i=$((i + 1)); done
-kill -0 $P 2>/dev/null && { echo "did not exit, killing"; kill -9 $P; }
-wait $P; echo "exit status $?"
+i=0
+while kill -0 $P 2>/dev/null && [ $i -lt 30 ]; do
+	sleep 0.5
+	i=$((i + 1))
+done
+kill -0 $P 2>/dev/null && {
+	echo "did not exit, killing"
+	kill -9 $P
+}
+wait $P
+echo "exit status $?"
 kill -CONT $FROZEN
 ls -la $D/$1.jit 2>&1

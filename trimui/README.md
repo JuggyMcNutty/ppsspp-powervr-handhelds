@@ -11,7 +11,9 @@ Hardware and OS:
 - Allwinner A133P, 4x Cortex-A53, PowerVR Rogue GE8300
 - TinaLinux, glibc 2.33, fbdev only (no KMS)
 
-Status, 2026-12-12: working on the Smart Pro on both backends. Vulkan is the default.
+Status, 2026-12-13: release candidate. Working on the Smart Pro on both backends; Vulkan is the default, and
+the Vulkan stutter that spruce's 1.20 builds have is fixed. Prebuilt binaries are on the
+[releases page](https://github.com/JuggyMcNutty/ppsspp-powervr-handhelds/releases).
 
 The deliverable has two parts:
 - **`work/dist/PPSSPPSDL_TrimUI`**: one binary with SDL3, SDL3_ttf, FreeType, HarfBuzz and libstdc++ linked in
@@ -27,14 +29,16 @@ The deliverable has two parts:
 | `trimui/env.sh` | Paths shared by the scripts (toolchain, sysroot, `work/`, device address) |
 | `trimui/setup-sysroot.sh` | Downloads the Bootlin toolchain and the TrimUI SDK, assembles `work/.cache/sysroot` |
 | `trimui/build-sdl3.sh` | Static SDL 3.4.22 (+ `sdl3/0001-video-add-pvrfb-driver.patch`) and SDL3_ttf 3.2.2 |
-| `trimui/build-ppsspp.sh` | Configures and builds PPSSPP -> `work/dist/`; variants (`VARIANT=`, `LTO=1`, `PGO=`, `ONLY_HEADLESS=1`) |
+| `trimui/build-ppsspp.sh` | Configures and builds PPSSPP -> `work/dist/` (LTO on); variants (`VARIANT=`, `LTO=0`, `PGO=`, `HEADLESS=1`) |
 | `trimui/toolchain.cmake` | CMake cross toolchain file |
 | `trimui/deploy.sh` | Copies `work/dist/` (+ test tools) to the device |
 | `trimui/run.sh` | On-device launcher for the dev build (mirrors spruce's `run_ppsspp`) |
-| `trimui/devtools/` | On-device: `cpu.sh` (pin the CPU, all cores online), `circle.sh` (stutter test), `bench.sh` (benchmark), `mkstate.sh` (make benchmark states). Host: `benchcmp.py`, `profsum.py`, `jitprof_symbolize.py` |
+| `trimui/devtools/` | On-device: `cpu.sh` (pin the CPU, all cores online), `circle.sh` (stutter test), `bench.sh` (frontend benchmark), `mkstate.sh` (make benchmark states). Host: `benchrun.sh` (run a bench and wait for it), `benchcmp.py`, `profsum.py`, `jitprof_symbolize.py` |
 | `trimui/probe/` | Small C probes: `vkprobe.c`, `sdltest.c`, `panmon.c` (see "Diagnosing"), `ballast.c` (hold the RAM at retail size) |
-| `trimui/dev/` | Measurement-only patches kept out of the branch, and the build-variant scripts |
-| `trimui/docs/` | `PLAN.md` (the port), `performance.md` (the performance work in progress) |
+| `trimui/dev/` | Measurement-only patches and scripts kept out of the code (profiling, timing logs, build variants) |
+| `trimui/spruce-configs/` | Suggested `ppsspp-<device>.ini` defaults for spruceOS (accurate settings, Vulkan), with a README |
+| `trimui/package-release.sh` | Checks `work/dist/` and zips a release laid out like the SD card |
+| `trimui/docs/` | `PLAN.md` (the port), `performance.md` (the performance investigation and its results), `results/` |
 | `trimui/work/` | Toolchain, sysroot, build trees, output (git-ignored). `TRIMUI_WORK=/path` puts it elsewhere |
 
 ## Build
@@ -52,6 +56,7 @@ No container is needed, and the host only needs `cmake`, `ninja`, `git`, `curl` 
 
 - `build-ppsspp.sh` runs `build-sdl3.sh` itself the first time.
 - `RECONFIGURE=1` reruns CMake.
+- LTO is on by default (+1.0–1.4 % on the A53, smaller binary); `LTO=0` turns it off.
 - A full build takes about 15 minutes on 16 cores.
 - The device is reached over spruceOS's ssh (`spruce@<ip>`, which is uid 0). Set `DEVICE=` / `DEVICE_PW=`;
   the defaults in `env.sh` are the dev unit's.
@@ -68,6 +73,10 @@ CMake options that matter (set in `build-ppsspp.sh`):
 
 The output of `build-ppsspp.sh` ends with the binary's dynamic dependencies and highest symbol versions.
 Check that the newest is `GLIBC_2.33`.
+
+To make a release, commit everything, build, then `trimui/package-release.sh <tag>`. It refuses a build
+that isn't from a clean checkout at HEAD, or that needs more than `GLIBC_2.33` or any new library, and
+writes the zip, the `.debug` binary and `SHA256SUMS` to `work/release/`.
 
 ## Changes
 
@@ -99,7 +108,7 @@ All the changes are generic, guarded by platform or vendor, and written so they 
    - A directory-scoped `add_compile_options(-fPIC)` reached every Core source. Within noise alone, but
      lets LTO do a little more (see `docs/performance.md`).
 5. **Headless: With --frame-stats, print the speed of the whole emulated seconds since the load**
-   - The number `devtools/bench.sh` compares builds with.
+   - A benchmarking aid for headless runs.
 
 The old spruce patches that 2.0 no longer needs:
 - `glGetStringi` guard: upstream now drops to GLES2 when `gl3stubInit` fails.
@@ -132,7 +141,11 @@ with an IMGTEC device. The present is issued from the render thread, so emulatio
   That experiment is in `trimui/dev/`.
 - Refresh rate: `fbset` claims 63 Hz, but the panel measures 59.93 Hz.
 - `InflightFrames`: no effect once the CPU clock is controlled.
-- Anisotropy, depth raster and spline quality: no effect at 1x.
+- Anisotropy and depth raster: no effect at 1x.
+
+**Cost of the fix**, measured later in the frontend (`docs/performance.md`): it moves about 16 ms per frame
+of waiting onto the render thread, but the games are limited by the emulator thread, so removing it again
+gains nothing (GTA VCS, Crash Tag Team Racing and Peace Walker within 2 %, inside the noise). It stays.
 
 ### SDL3 `pvrfb` video driver (`trimui/sdl3/0001-video-add-pvrfb-driver.patch`)
 
@@ -190,10 +203,10 @@ game should show 2 every time) and how many frames were written to while on scre
 - `trimui/probe/sdltest.c`: SDL3 smoke test: `gl` window, `vk` surface, `audio` tone, gamepad names.
 - PPSSPP's own tools work on the device: `--profile-log=FILE` (frame profiler, then read it with
   `Tools/profile_report.py` or `devtools/profsum.py`), `--state=FILE`, `-d` (debug log).
-- `--jit-profile=FILE` works in `PPSSPPHeadless` (`HEADLESS=1 build-ppsspp.sh`): the emulator thread's hot
-  JIT blocks and host functions. `devtools/jitprof_symbolize.py` names the host functions from the `.debug`
-  binary; with `dev/jit-profile-host-chains.patch` and `PPSSPP_JIT_PROFILE_CHAINS=1` it also gets callers.
-  In the SDL frontend it crashed on exit.
+- `--jit-profile=FILE`: the emulator thread's hot JIT blocks and host functions. The SDL frontend crashes
+  on exit with it on, before the report is written; `dev/jit-profile-host-chains.patch` adds
+  `PPSSPP_JIT_PROFILE_AFTER=SECONDS` (write it while running) and call chains, and `dev/feprof.sh` runs it.
+  `devtools/jitprof_symbolize.py` names the host functions from the `.debug` binary.
 - `trimui/dev/timing-instrumentation-and-experiments.patch`: env-gated per-frame logs for Vulkan
   present/acquire, GL swaps and in-game speed (`PPSSPP_PRESENT_LOG`, `PPSSPP_ACQUIRE_LOG`,
   `PPSSPP_STATS_LOG`), plus the scan-out-wait experiment.
@@ -205,10 +218,11 @@ game should show 2 every time) and how many frames were written to while on scre
   - Call of Duty RtV, Castlevania DXC, Crash Tag Team Racing, Def Jam FFNY, Family Guy
   - FFT WotL, God of War GoS, Godfather Mob Wars, GTA LCS, GTA VCS
   - Hot Shots Golf OT2, MGS Peace Walker
-- At 1x resolution, no frameskip and 1.8 GHz, all of them run at full speed in the scenes tested. Castlevania
-  only dips during transitions.
-- GTA VCS (the heaviest) holds 100% speed while running and turning. The emulator thread is near its limit
-  on the A53, so a low CPU clock is the first thing to check when a game judders.
+- At 1x resolution, no frameskip and 1.8 GHz, most of them run at full speed in ordinary play. The heaviest
+  scenes don't: measured in the frontend with accurate settings, GTA VCS on a busy street runs at about 77 %
+  (23 of 30 fps), Crash Tag Team Racing's hub at about 66 %, Peace Walker's first area at about 80 %. The
+  limit is the emulator thread on the Cortex-A53, not the GPU or the Vulkan fix; see
+  `docs/performance.md`. A low CPU clock is the first thing to check when a game judders.
 - A fresh config picks `GraphicsBackend = 3 (VULKAN)`.
 - The gamepad is detected as "Xbox 360 Controller", the same as with SDL2, so the `controls-*.ini` keycodes
   are unchanged.
@@ -229,22 +243,39 @@ game should show 2 every time) and how many frames were written to while on scre
   vblank.
 - **First-time pipeline compiles** take 40–400 ms on the GE8300, causing one-off hitches until the game's
   Vulkan pipeline cache (`PSP/SYSTEM/CACHE/*.vkshadercache`) is warm.
-- `--jit-profile` segfaulted on exit in the SDL frontend (works in headless).
-- **Not handed off yet:** the dev build lives in `Emu/PSP/ppsspp2/`, and spruce still launches 1.20.3.
-  `trimui/deploy.sh --live` swaps it in, keeping a backup in `Emu/PSP/.ppsspp-1.20.3/`.
+- **Heavy scenes run below full speed** at 1.8 GHz (above). Build flags were worth about 1.5 % (LTO, kept);
+  the rest would take emulator-side optimisation (bounding-box culling, vertex decode, texture hashing are
+  the biggest items at about 7 % each).
+- **Memory on 1 GB retail units:** the frontend's peak RSS is about 1.2 GB with the GPU's share. Held to
+  1 GB with `probe/ballast.c`, the heavy scenes swapped into zram. Not checked on a retail unit.
+- **MGS Peace Walker** needs START on its title screen; one dev unit had a dead START button, which looked
+  like the game ignoring input. Not a PPSSPP problem.
+- `--jit-profile` segfaults on exit in the SDL frontend (see "Diagnosing").
+- `trimui/deploy.sh --live` swaps the build into `Emu/PSP/` on a device, keeping a backup of spruce's 1.20.3
+  in `Emu/PSP/.ppsspp-1.20.3/` (done on the dev unit for the first release).
 
 ## For spruceOS integration
 
-- **Binary and assets:** replace `Emu/PSP/PPSSPPSDL_TrimUI` and `Emu/PSP/assets/` with `work/dist/`. No other files.
+- **Binary and assets:** replace `Emu/PSP/PPSSPPSDL_TrimUI` and `Emu/PSP/assets/` with the release zip's (or
+  `work/dist/`). No other files are needed.
 - **`ppsspp_functions.sh` works unchanged.** `SDL_VIDEODRIVER=mali` and `setalpha 0` are harmless but no
   longer needed.
 - **Never run PSP on the "Smart" CPU governor.** Keep `config.json`'s PSP mode at "Performance" (or
   "Overclock").
-- **Default configs** (`Emu/PSP/default_configs/SYSTEM/ppsspp-<device>.ini`):
+- **Default configs** (`Emu/PSP/default_configs/SYSTEM/ppsspp-<device>.ini`): suggested files with all of the
+  below are in `spruce-configs/` and in the release zip, with the one-line migration for existing users.
   - `GraphicsBackend = 3 (VULKAN)`. The shipped ones say `0 (OPENGL)`, and 2.0 honours that. GL remains the
     fallback, and spruce users with an existing `Saves/.config/ppsspp` keep whatever they had.
   - `InternalResolution = 1`, `FrameSkip = 0`, `AutoFrameSkip = False`. spruce shipped 2x with auto
     frameskip 2. On the test device these are already applied to the six `PPSSPPSDL_TrimUI` ini files, with
     the originals kept as `*.ini.bak`.
   - `InflightFrames` (spruce ships 3) can stay. On GL, never use 1: it costs about 25% speed.
+  - **`CPUSpeed = 0` and `SkipGPUReadbackMode = 0`** (accurate). Most shipped configs lock the PSP CPU at
+    111 MHz and skip readbacks. Measured in the frontend: skipping readbacks gains nothing in any game tested,
+    and the 111 MHz lock gains nothing in GTA VCS or Peace Walker, while in Crash Tag Team Racing it halves
+    the game's own frame rate (about 23 fps instead of 40). The accurate values cost nothing and break
+    nothing.
+  - spruce copies `default_configs` only on a fresh install, then keeps `Saves/.config/ppsspp/PSP/SYSTEM/
+    ppsspp-$PLATFORM.ini`. To move existing users to the accurate values, `load_ppsspp_configs` needs a
+    one-time `sed` on those two keys.
 - **`PSP_BIN` stays `PPSSPPSDL_TrimUI`**, so `button_actions.sh`'s `killall -USR1/-USR2` keep working.
