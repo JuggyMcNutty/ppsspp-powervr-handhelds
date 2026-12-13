@@ -137,14 +137,68 @@ Changes stay generic, platform/vendor-guarded and upstreamable.
 - Never as defaults: frameskip, skip buffer effects, JIT disable flags.
 - Drop dead keys from the shipped ini files.
 
+## Results so far
+
+Raw files are in `results/` (`devtools/benchcmp.py FILE --base LABEL` prints the tables). All runs:
+`PPSSPPHeadless`, Vulkan, uncapped, 1x, 1.8 GHz, all four cores, 1 GB ballast, spruce's menu loop paused.
+Speed is emulated seconds per wall second from the state load (1.00 = exactly PSP speed). Spread is
+max − min over the rounds, as % of the median.
+
+### Devices
+
+- **Dev unit A** (`192.168.1.211`, no battery): build-flag runs on 2026-12-12. Its START button is dead.
+- **Dev unit B** (`192.168.1.191`, battery): everything from 2026-12-13. On TrimUI firmware 1.0.4 it idled
+  at 73 °C and throttled in every run, with a broken battery gauge (0 %, 80 °C). Firmware 1.1.1 (kernel
+  `#899`, same as unit A) fixed both. Unit B is about 4 % slower than unit A on the same binary, so numbers
+  are only compared on one unit.
+- Charging heats unit B enough to brush the first trip point (70 °C). Benchmark unplugged; `bench.sh`
+  flags any run whose clock dropped.
+
+### Baseline: settings (unit B, 3 rounds, `results/baseline-2026-12-13.tsv`)
+
+| Game, state | CPUSpeed 0, no skip (accurate) | 0, skip readbacks | 111, no skip | 111, skip (spruce's) |
+|---|---|---|---|---|
+| GTA VCS, street on the bike | **1.075** | 1.076 | 1.059 | 1.064 |
+| Crash TTR, hub | **0.913** | 0.914 | 1.760 | 1.766 |
+| MGS Peace Walker, first area | **1.818** | 1.815 | 1.819 | 1.823 |
+
+- Spread 0.1–1.2 %. A few runs have 1–4 samples (of about 55) below 1.8 GHz at 80–84 °C, too few to move
+  a result.
+- **Skipping readbacks gains nothing** in any of the three. `SkipGPUReadbackMode = 0` is free.
+- **The 111 MHz lock only matters for Crash**, where it nearly doubles the speed. At the accurate 222 MHz
+  Crash can't reach full speed on this hardware (0.91 uncapped). It is the first CPU-bound target.
+- GTA VCS has about 7 % headroom in this scene; Peace Walker has plenty.
+- Memory: peak RSS about 1 GB, at least 390 MB available, no swapping.
+- God of War (main menu) is GPU-bound and runs at a third of its real speed in headless (offscreen
+  presents), so it's measured in the frontend: about 35 fps of 60 at 1.8 GHz, GPU 82 % busy.
+
+### Build flags (unit A, GTA VCS old state, 4 rounds)
+
+| Build | vs current | Notes |
+|---|---|---|
+| `-O2` | +0.2 % | within noise; 10 % smaller code |
+| `-fno-semantic-interposition` | +0.3 % | within noise |
+| `-fPIC` fix in Core | +0.1 % | within noise alone |
+| LTO | +1.0 % | consistent over 4 runs |
+| LTO + `-fPIC` fix | **+1.4 %** | kept |
+
+The build was already `-O3` (CMake's Release flags), not `-O2`.
+
+### Where the time goes (GTA VCS, emulator thread, `--jit-profile`)
+
+JIT code about 28 %, bounding-box culling (`ScanBoundingBox`) about 9 %, waiting for the render thread's
+frame handoff about 7 %, vertex decode about 5 %, texture hashing and CLUT about 5 %.
+
 ## Steps
 
-- [x] 0. All four cores online in `cpu.sh` / `run.sh`; bench checks it.
-- [ ] 1. Cross-build `PPSSPPHeadless` (Vulkan offscreen) and check it on the device.
-- [ ] 2. Benchmark savestates with `CPUSpeed = 0` (needs you at the device, or `sendevent`).
-- [ ] 3. `ballast.c`, `bench.sh`, `benchcmp.sh`; ballast at retail size; noise floor.
-- [ ] 4. Baseline at the four setting points; bottleneck table in the README.
-- [ ] 5. Build: `-fPIC`, `-O2`/`-O3`, LTO, PGO.
+- [x] 0. All four cores online in `cpu.sh` / `run.sh`; bench checks it. spruce's menu loop paused during
+      benchmarks.
+- [x] 1. Cross-build `PPSSPPHeadless` (Vulkan offscreen) and check it on the device.
+- [ ] 2. Benchmark savestates with `CPUSpeed = 0`. Done: GTA VCS, God of War, Crash TTR, Peace Walker.
+      8 to go.
+- [x] 3. `ballast.c`, `bench.sh`, `benchcmp.py`; ballast at retail size; noise floor (0.1–1 %).
+- [x] 4. Baseline at the four setting points (3 games); bottleneck table to the README at the end.
+- [ ] 5. Build: `-fPIC`, `-O2`/`-O3`, LTO done (LTO + `-fPIC` fix kept, +1.4 %). PGO to do.
 - [ ] 6. Sampler; system: affinity, priorities, GPU clock, thermal run.
 - [ ] 7. Code changes where the profile points, one commit each with numbers.
 - [ ] 8. Defaults and the spruce migration; update the ini files.
