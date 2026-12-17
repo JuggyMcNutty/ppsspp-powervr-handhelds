@@ -4,7 +4,8 @@
 # Each run starts the frontend fullscreen on a savestate, at normal speed (FIFO, the game's own frame
 # pacing, presenting to the panel), records --profile-log, and stops it after a fixed wall time. Speed is
 # the emulated time the frame profiler counted (vblanks x 1001/60000 s) over the wall time, from SKIP
-# seconds after the start (state load, first JIT and pipeline compiles): 1.00 = full speed, lower is
+# seconds after the game starts running (the first frame with vblanks, after the state load and the shader
+# cache's pipelines; SKIP covers the first JIT and pipeline compiles): 1.00 = full speed, lower is
 # slower than a PSP. It can't exceed about 1.00, so headroom shows as frame times instead (p50/p95).
 # (Headless was dropped: its offscreen presents and missing pacing didn't match what the player sees.)
 #
@@ -17,9 +18,9 @@
 #
 #   -r N        rounds (default 3); the builds alternate within each round, so drift hits them evenly
 #   -t SECS     wall seconds measured per run, after the skip (default 25)
-#   -s SECS     wall seconds skipped after the start (default 12)
+#   -s SECS     wall seconds skipped after the game starts running (default 12)
 #   -c INI      config for the run (default: the live ppsspp.ini), appended with --appendconfig
-#   -g BACKEND  --graphics= backend (default vulkan)
+#   -g BACKEND  --graphics= backend (default vulkan); the configs' GraphicsBackend has to match it
 #   -k KHZ      CPU clock (default 1800000); all four cores are brought online
 #   -b KB       hold a ballast so the system has KB of MemTotal (1 GB retail: 1000000); 0 = none
 #   -m KB       min_free_kbytes while the ballast is held (default 3456)
@@ -102,6 +103,18 @@ export LD_LIBRARY_PATH="/usr/trimui/lib:/usr/lib:/lib:$DIR"
 export HOME=/mnt/SDCARD/bench/home
 # The config is copied, so the live one can change during a long run without affecting it.
 cp "$INI" "$OUT/config.ini"
+# --appendconfig is applied again when the game starts, so a config's GraphicsBackend wins over -g.
+# Refuse a run whose configs would quietly run another backend than the one asked for.
+case $GFX in vulkan) WANT=3 ;; gles* | opengl*) WANT=0 ;; *) WANT="" ;; esac
+for b in $BUILDS; do
+	case "$b" in (*@*) c=${b#*@} ;; (*) c="$OUT/config.ini" ;; esac
+	have=$(sed -n 's/^GraphicsBackend = \([0-9]*\).*/\1/p' "$c" | head -1)
+	if [ -n "$WANT" ] && [ -n "$have" ] && [ "$have" != "$WANT" ]; then
+		echo "$c has GraphicsBackend = $have, which overrides -g $GFX: use a config for that backend" >&2
+		rm -f "$PIDFILE"
+		exit 2
+	fi
+done
 
 # spruce's menu loop (principal.sh) calls set_smart on every pass, which drops the CPU to its menu
 # clock with cores 1 and 2 offline, and PyUI (MainUI) polls in the background. Both are stopped
@@ -155,7 +168,7 @@ fi
 	echo "# kernel $(uname -v) fw $(cat /etc/version 2>/dev/null)"
 	echo "# $(grep -E 'MemTotal|MemAvailable' /proc/meminfo | tr -s ' ' | tr '\n' ' ')"
 	for b in $BUILDS; do echo "# build ${b#*=}: $(md5sum "${b%%=*}" | cut -c1-12) $(ls -l "${b%%=*}" | awk '{print $5}')"; done
-	for b in $BUILDS; do case "$b" in (*@*) echo "# config ${b#*@}: $(grep -E '^(CPUSpeed|SkipGPUReadbackMode|InflightFrames|AnisotropyLevel|MultiThreading|SeparateSASThread|GraphicsBackend) ' "${b#*@}" | tr -s ' ' | tr '\n' ';')" ;; esac; done
+	for b in $BUILDS; do case "$b" in (*@*) echo "# config ${b#*@}: $(grep -E '^(CPUSpeed|SkipGPUReadbackMode|InflightFrames|AnisotropyLevel|MultiThreading|SeparateSASThread|SASMixingThread|GraphicsBackend) ' "${b#*@}" | tr -s ' ' | tr '\n' ';')" ;; esac; done
 	printf 'label\tgame\tround\temu_s\twall_s\tfps\tuser_s\tsys_s\tmaxrss_kb\tmemavail_min_kb\tpswpin\tpswpout\ttemp_max_mc\tfreq_min_khz\tonline_ok\tgpu_avg\tms_p95\trc\n'
 } >"$OUT/results.tsv"
 
@@ -210,13 +223,17 @@ while [ $r -le "$ROUNDS" ]; do
 				--graphics="$GFX" --appendconfig="$CFG" --state="$STATE" --profile-log="$LOG.prof" \
 				$EXTRA $GARGS </dev/null >"$LOG.out" 2>"$LOG.err") &
 			RUNNER=$!
-			# Wait for the game: the profile log's first frame (state loaded and running), up to 90 s.
+			# Wait for the game: the profile log's first frame with vblanks, up to 90 s. Frames before it are
+			# the state load and the shader cache's pipelines, which take longer on some builds (PowerVR
+			# compiles one pipeline at a time since 2.0.1) and would otherwise count as slow emulation.
 			i=0
-			while ! grep -q '^{"f"' "$LOG.prof" 2>/dev/null && kill -0 $RUNNER 2>/dev/null && [ $i -lt 180 ]; do
+			while ! grep -q '"vblank":\[' "$LOG.prof" 2>/dev/null && kill -0 $RUNNER 2>/dev/null && [ $i -lt 180 ]; do
 				sleep 0.5
 				i=$((i + 1))
 			done
-			# SKIP and the measured window run from the first frame. The log's t counts from the profiler's
+			# The samples taken so far: the measured window's samples start SKIP s after these.
+			S0=$(wc -l <"$LOG.samples")
+			# SKIP and the measured window run from that frame. The log's t counts from the profiler's
 			# start, a little before it, so the awk below measures [first + SKIP, first + SKIP + EMU] by t.
 			sleep $((SKIP + EMU + 2))
 			# The frontend has no timeout. Stop it with SIGTERM (not spruce's SIGUSR1, which would save):
@@ -243,11 +260,11 @@ while [ $r -le "$ROUNDS" ]; do
 			set -- $(awk -v skip="$SKIP" -v want="$EMU" '
 				/^\{"f"/ {
 					t = $0; sub(/.*"t":/, "", t); sub(/,.*/, "", t); t += 0
-					if (first == "") first = t
-					if (t < first + skip || t > first + skip + want) next
-					ms = $0; sub(/.*"ms":/, "", ms); ms += 0
 					v = 0
 					if (match($0, /"vblank":\[[0-9.]+,[0-9]+\]/)) { x = substr($0, RSTART, RLENGTH); sub(/.*,/, "", x); v = x + 0 }
+					if (first == "") { if (v == 0) next; first = t }
+					if (t < first + skip || t > first + skip + want) next
+					ms = $0; sub(/.*"ms":/, "", ms); ms += 0
 					if (n == 0) t0 = t
 					t1 = t; vb += v; fms[n++] = ms
 				}
@@ -266,8 +283,8 @@ while [ $r -le "$ROUNDS" ]; do
 			US=${3:-NA}
 			SY=${4:-NA}
 			RSS=${5:-NA}
-			# The samples of the measured window only (2 per second, after SKIP).
-			STATS=$(awk -v from=$((SKIP * 2)) '
+			# The samples of the measured window only (2 per second, SKIP s after the game started).
+			STATS=$(awk -v from=$((S0 + SKIP * 2)) '
 				NR <= from { next }
 				{ if (n == 0 || $1 < ma) ma = $1; if ($2 > tp) tp = $2; if (n == 0 || $3 < fq) fq = $3
 				  if ($4 != "0-3") bad = 1; g3 += $5; n++ }

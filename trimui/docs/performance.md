@@ -14,8 +14,10 @@ FILE --base LABEL` prints the tables.
 
 - **The real frontend** (`devtools/bench.sh`): `PPSSPPSDL_TrimUI` fullscreen on a savestate, Vulkan, the
   panel's FIFO swap, normal pacing, `--profile-log`. Speed is the emulated time the profiler counted
-  (vblanks × 1001/60000 s) over the wall time of a 25 s window starting 12 s after the first frame:
-  1.00 = full speed. Plus the 95th-percentile frame time. 3 rounds, spread 0–0.5 %.
+  (vblanks × 1001/60000 s) over the wall time of a 25 s window starting 12 s after the game starts running
+  (the first frame with vblanks; until 2026-12-16 it was the first frame, which let a slower start, like
+  2.0.1's one-at-a-time pipeline creation on PowerVR, count as slow emulation): 1.00 = full speed. Plus the
+  95th-percentile frame time. 3 rounds, spread 0–0.5 %.
 - **Headless was tried first and dropped.** `PPSSPPHeadless` renders offscreen with no frame pacing; GTA
   VCS measured 1.07× uncapped there and 0.77 in the frontend on the same scene. The headless results kept
   in `results/headless-*` are only good for comparing builds against each other.
