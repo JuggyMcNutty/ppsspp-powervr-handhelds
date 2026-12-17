@@ -1,0 +1,21 @@
+# Upstream 2.0.1 merge (6d892cc732) against v2.0-trimui.1, Vulkan, bench.sh measuring from the first frame with vblanks. Smart Pro, no fan (78-82 C; old and new alternate). Host date 2026-12-16 (the device clock was ahead).
+# frontend Thu Dec 17 07:53:06 CST 2026 khz=1800000 gfx=vulkan wall=25 skip=12 rounds=2 env= ballast=0 cool=70000 extra=
+# kernel #899 SMP PREEMPT Fri Nov 28 08:15:47 UTC 2025 fw 1.1.1
+# MemTotal: 3057568 kB MemAvailable: 2751272 kB 
+# build old@/mnt/SDCARD/bench/cfg/c0-r0.ini: a6e7a5b52b19 27208808
+# build new@/mnt/SDCARD/bench/cfg/c0-sas0.ini: 6668c7ecd5d0 27303016
+# config /mnt/SDCARD/bench/cfg/c0-r0.ini: SeparateSASThread = True;CPUSpeed = 0;GraphicsBackend = 3 (VULKAN);AnisotropyLevel = 4;InflightFrames = 3;SkipGPUReadbackMode = 0;MultiThreading = True;
+# config /mnt/SDCARD/bench/cfg/c0-sas0.ini: SASMixingThread = False;SeparateSASThread = True;CPUSpeed = 0;GraphicsBackend = 3 (VULKAN);AnisotropyLevel = 4;InflightFrames = 3;SkipGPUReadbackMode = 0;MultiThreading = True;
+label	game	round	emu_s	wall_s	fps	user_s	sys_s	maxrss_kb	memavail_min_kb	pswpin	pswpout	temp_max_mc	freq_min_khz	online_ok	gpu_avg	ms_p95	rc
+old	vcs	1	19.269	24.930	23.14	74.38	6.76	1204512	2358144	0	0	79891	1800000	1	38.0	48.1	0
+new	vcs	1	19.336	24.932	23.22	70.58	6.89	1175696	2364944	0	0	80494	1800000	1	38.5	48.0	0
+old	cttr	1	16.433	24.972	39.44	60.22	6.56	1197520	2470884	0	0	81365	1608000	1	51.6	28.4	0
+new	cttr	1	16.466	24.953	39.56	59.16	6.18	1165488	2479268	0	0	81298	1608000	1	51.2	28.3	0
+old	pw	1	19.970	24.900	16.02	58.41	9.30	1223648	2360696	0	0	78350	1800000	1	25.6	62.7	0
+new	pw	1	20.020	24.962	16.02	54.53	9.90	1233648	2358384	0	0	78618	1800000	1	25.8	62.6	0
+old	vcs	2	19.369	24.970	23.23	73.75	6.69	1202336	2359576	0	0	81231	1608000	1	38.1	48.1	0
+new	vcs	2	19.369	24.932	23.26	70.33	7.07	1179600	2363916	0	0	80561	1800000	1	38.5	48.0	0
+old	cttr	2	16.617	24.964	39.90	61.06	6.44	1201216	2469400	0	0	81432	1608000	1	51.6	28.0	0
+new	cttr	2	16.533	24.991	39.65	59.18	6.22	1164288	2479284	0	0	81566	1608000	1	51.7	28.0	0
+old	pw	2	20.020	24.962	16.02	58.76	9.74	1229872	2357480	0	0	78015	1800000	1	25.7	62.7	0
+new	pw	2	20.020	24.962	16.02	54.31	9.95	1195424	2366044	0	0	77546	1800000	1	25.7	62.7	0

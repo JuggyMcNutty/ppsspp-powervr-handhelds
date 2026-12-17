@@ -11,8 +11,9 @@ Hardware and OS:
 - Allwinner A133P, 4x Cortex-A53, PowerVR Rogue GE8300
 - TinaLinux, glibc 2.33, fbdev only (no KMS)
 
-Status, 2026-12-13: release candidate. Working on the Smart Pro on both backends; Vulkan is the default, and
-the Vulkan stutter that spruce's 1.20 builds have is fixed. Prebuilt binaries are on the
+Status, 2026-12-16: v2.0-trimui.1 is released (on upstream 2.0). `trimui` now has upstream 2.0.1 merged in
+(below), not released yet. Working on the Smart Pro on both backends; Vulkan is the default, and the Vulkan
+stutter that spruce's 1.20 builds have is fixed. Prebuilt binaries are on the
 [releases page](https://github.com/JuggyMcNutty/ppsspp-powervr-handhelds/releases).
 
 The deliverable has two parts:
@@ -25,7 +26,7 @@ The deliverable has two parts:
 
 | Path | What |
 |---|---|
-| `..` (the repo) | hrydgard/ppsspp at `v2.0-111-g4106f78a3c` plus our commits, branch **`trimui`** (below) |
+| `..` (the repo) | hrydgard/ppsspp `v2.0.1` plus our commits, branch **`trimui`** (below) |
 | `trimui/env.sh` | Paths shared by the scripts (toolchain, sysroot, `work/`, device address) |
 | `trimui/setup-sysroot.sh` | Downloads the Bootlin toolchain and the TrimUI SDK, assembles `work/.cache/sysroot` |
 | `trimui/build-sdl3.sh` | Static SDL 3.4.22 (+ `sdl3/0001-video-add-pvrfb-driver.patch`) and SDL3_ttf 3.2.2 |
@@ -80,7 +81,7 @@ writes the zip, the `.debug` binary and `SHA256SUMS` to `work/release/`.
 
 ## Changes
 
-### PPSSPP, branch `trimui` (`git log 4106f78a3c..trimui -- . ':!trimui'`)
+### PPSSPP, branch `trimui` (`git diff v2.0.1 trimui -- . ':!trimui'`)
 
 All the changes are generic, guarded by platform or vendor, and written so they could go upstream.
 
@@ -92,29 +93,58 @@ All the changes are generic, guarded by platform or vendor, and written so they 
    - `SDLUtil.cpp`: without X11 or Wayland, Vulkan presents through `WINDOWSYSTEM_DISPLAY` (`VK_KHR_display`).
      The display is `dc_sunxi`, with 1 plane, 1280x720, FIFO only and 2 swapchain images.
    - `VulkanContext.cpp`: the DISPLAY surface uses the panel's native mode when none matches the window size.
-2. **Handheld frontend hooks, Vulkan default for KHR_display builds, GE8300 GL copy fix**
+2. **Handheld frontend hooks, Vulkan default for KHR_display builds**
    - `HANDHELD_SIGNALS` (`SDLMain.cpp`, `SDLJoystick.cpp`, `CMakeLists.txt`), ported from spruce's 1.20 patches:
      - **SIGUSR1** saves state to the current slot, then quits; this is what the game switcher and power
        button use. A second SIGUSR1 quits immediately.
      - **SIGUSR2** opens the pause menu (home button).
      - The gamepad Guide button is left to the OS.
    - `Config.cpp`: Linux builds whose only WSI is `VK_KHR_display` default to Vulkan.
-   - `thin3d_gl.cpp`: the GE8300 reports `copy_image`, but `glCopyImageSubDataOES` is NULL. Framebuffer copies
-     are no longer claimed, which fixes the GL crashes spruce saw in GoW, Gran Turismo, GTA and Castlevania.
 3. **Vulkan: wait for rendering before presenting on the PowerVR VK_KHR_display WSI**
    - This is the fix for the long-standing "Vulkan stutters, GL doesn't" problem on these devices. Details
      are in the next section.
 4. **Build: Don't compile all of Core with -fPIC for miniupnpc**
    - A directory-scoped `add_compile_options(-fPIC)` reached every Core source. Within noise alone, but
      lets LTO do a little more (see `docs/performance.md`).
-5. **Headless: With --frame-stats, print the speed of the whole emulated seconds since the load**
-   - A benchmarking aid for headless runs.
+
+Dropped in the upstream 2.0.1 merge, because upstream now does the same:
+- **The GE8300 GL copy fix** (`thin3d_gl.cpp`): the GE8300 lists `GL_EXT_copy_image` but has no
+  `glCopyImageSubDataOES`, which `GLQueueRunner::PerformCopy` calls, so claiming framebuffer copies crashed GL
+  (spruce saw it in GoW, Gran Turismo, GTA and Castlevania). 2.0.1 claims them in non-Android GLES builds only
+  for `GL_OES_copy_image`, which the GE8300's driver doesn't list, so they stay off.
+- **Headless: the `--frame-stats` speed line**: 2.0.1 counts the flips and the wall time from the state load
+  itself.
 
 The old spruce patches that 2.0 no longer needs:
 - `glGetStringi` guard: upstream now drops to GLES2 when `gl3stubInit` fails.
 - fullscreen and hide-cursor patches: SDL3 + pvrfb.
 - `no-mute-secondary`: spruce runs one instance.
 - `SDL_GL_ALPHA_SIZE 0`: the pvrfb layer fix below covers it.
+
+### Upstream 2.0.1 on these devices
+
+Measured on the Smart Pro against v2.0-trimui.1 with `devtools/bench.sh` (frontend, 1.8 GHz, accurate
+settings; GTA VCS, Crash Tag Team Racing and Peace Walker; `docs/results/frontend-upstream-2.0.1-*.tsv`):
+
+- **Speed in game is unchanged** on both backends. Vulkan: +0.2 %, -0.2 %, 0.0 %; GL: -0.4 %, -0.7 %, -0.1 %
+  (VCS, Crash, Peace Walker).
+- **Starting a game on Vulkan takes about twice as long.** From the first frame to the game running, with the
+  pipeline cache already full: GTA VCS 7.1 → 13.6 s, Peace Walker 8.5 → 16.8 s, Crash 3.0 → 4.5 s. GL starts
+  as before (about 1 s). Upstream's `PVR_SHADER_COMPILE_RACE`, set for every PowerVR GPU, now creates shader
+  modules and pipelines one at a time: PowerVR drivers crash in `libufwriter`, or make pipelines that draw
+  garbage colors, when several threads compile at once (seen on a GE8320 with driver 1.13 and a BXM-8-256
+  with 1.15). The cache's pipelines (47 to 109 here) take less CPU that way, but no longer use all four cores.
+  Whether the GE8300's driver (DDK 1.19) has the race is untested (see "Not yet verified / open").
+- **SAS mixing moved onto the emulator thread.** `SeparateSASThread` became `SASMixingThread`, off by default,
+  so the `SeparateSASThread = True` in spruce's configs is ignored now. It makes no measurable difference
+  here: with `SASMixingThread` on, the three games ran within 0.5 % of it off.
+- Other PowerVR changes that apply here: in GL, a palette lookup that becomes a pass of its own waits on the
+  GPU for the passes before it (`PVR_MISSING_PASS_DEPENDENCY`); in Vulkan, the EQUAL depth test workaround
+  is skipped for depth drawn in the same pass (upstream measured Split/Second at 2x on a GE8320 going from
+  about 80 to 23 ms per frame).
+- The shader cache versions didn't change, so existing caches stay valid.
+- Checked on the three games above, on both backends. The other nine in "Verified on a Smart Pro" weren't
+  rerun.
 
 ### The PowerVR Vulkan present bug (commit 3)
 
@@ -242,7 +272,11 @@ game should show 2 every time) and how many frames were written to while on scre
   instead of 2. GL is in the same range, because PPSSPP paces frames by its own clock rather than the panel's
   vblank.
 - **First-time pipeline compiles** take 40–400 ms on the GE8300, causing one-off hitches until the game's
-  Vulkan pipeline cache (`PSP/SYSTEM/CACHE/*.vkshadercache`) is warm.
+  Vulkan pipeline cache (`PSP/SYSTEM/CACHE/*.vkshadercache`) is warm. Since 2.0.1 they run one at a time
+  (`PVR_SHADER_COMPILE_RACE`, see "Upstream 2.0.1 on these devices").
+- **Whether the GE8300 needs `PVR_SHADER_COMPILE_RACE`:** it doubles the Vulkan game start. Turning it off for
+  this GPU needs evidence that its driver (DDK 1.19) doesn't have the race. Upstream saw it in 9 of 250
+  cold-cache runs of one frame dump on an affected phone, so ruling it out takes a few hundred runs.
 - **Heavy scenes run below full speed** at 1.8 GHz (above). Build flags were worth about 1.5 % (LTO, kept);
   the rest would take emulator-side optimisation (bounding-box culling, vertex decode, texture hashing are
   the biggest items at about 7 % each).
