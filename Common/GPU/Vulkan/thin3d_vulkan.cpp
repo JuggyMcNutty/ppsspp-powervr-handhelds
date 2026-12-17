@@ -1229,8 +1229,11 @@ VKContext::VKContext(VulkanContext *vulkan, bool useRenderThread)
 		// Creating pipelines and shader modules on several threads at once crashes the driver's shader compiler
 		// (libufwriter, BILParseStream), or makes garbage colors. Only locking pipeline creation isn't enough. Seen on a
 		// BXM-8-256 (Moto G54, driver 1.15) and a GE8320 (Galaxy A21, driver 1.13), and in crash reports from several
-		// other Rogue GPUs.
-		bugs_.Infest(Bugs::PVR_SHADER_COMPILE_RACE);
+		// other Rogue GPUs. Not the GE8300 with driver 1.19@6345021 (Allwinner A133P handhelds): 33 runs of 51 frame dumps
+		// without the lock compiled about 52000 pipelines, 49000 while another was compiling, with no crash or wrong image.
+		if (strcmp(deviceProps.deviceName, "PowerVR Rogue GE8300") != 0 || deviceProps.driverVersion != 6345021) {
+			bugs_.Infest(Bugs::PVR_SHADER_COMPILE_RACE);
+		}
 		// A shader that writes both clip and cull distances doesn't get culled (either one alone works), so
 		// geometry the PSP culls gets drawn. Seen on a BXM-8-256 (Moto G54) in DBZ Tenkaichi Tag Team and
 		// Monster Hunter 3rd. Without cull distances, draws reaching past the Z planes get clipped and culled on
