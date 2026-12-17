@@ -23,7 +23,7 @@ case "$want" in *-dirty)
 	echo "the checkout has uncommitted changes ($want)" >&2; exit 1
 	;;
 esac
-have=$(grep -m1 -aoE 'v[0-9]+(\.[0-9]+)+-[0-9]+-g[0-9a-f]+(-dirty)?' "$BIN" || true)
+have=$(grep -m1 -aoE 'v[0-9]+(\.[0-9]+)+(-[a-z]+\.[0-9]+)?-[0-9]+-g[0-9a-f]+(-dirty)?' "$BIN" || true)
 [ "$have" = "$want" ] || {
 	echo "binary is $have, checkout is $want: rebuild" >&2; exit 1
 }
