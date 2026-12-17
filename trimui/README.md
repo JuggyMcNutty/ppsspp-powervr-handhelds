@@ -105,6 +105,10 @@ All the changes are generic, guarded by platform or vendor, and written so they 
 4. **Build: Don't compile all of Core with -fPIC for miniupnpc**
    - A directory-scoped `add_compile_options(-fPIC)` reached every Core source. Within noise alone, but
      lets LTO do a little more (see `docs/performance.md`).
+5. **Vulkan: Compile pipelines in parallel on the GE8300 with driver 1.19@6345021**
+   - 2.0.1's `PVR_SHADER_COMPILE_RACE` creates shader modules and pipelines one at a time on every PowerVR GPU,
+     which doubled the Vulkan game start here. This GPU and driver build don't have the race (see "The PowerVR
+     shader compile race on the GE8300"), so they're left out of it. Other GE8300 drivers keep the lock.
 
 Dropped in the upstream 2.0.1 merge, because upstream now does the same:
 - **The GE8300 GL copy fix** (`thin3d_gl.cpp`): the GE8300 lists `GL_EXT_copy_image` but has no
@@ -127,13 +131,13 @@ settings; GTA VCS, Crash Tag Team Racing and Peace Walker; `docs/results/fronten
 
 - **Speed in game is unchanged** on both backends. Vulkan: +0.2 %, -0.2 %, 0.0 %; GL: -0.4 %, -0.7 %, -0.1 %
   (VCS, Crash, Peace Walker).
-- **Starting a game on Vulkan takes about twice as long.** From the first frame to the game running, with the
-  pipeline cache already full: GTA VCS 7.1 → 13.6 s, Peace Walker 8.5 → 16.8 s, Crash 3.0 → 4.5 s. GL starts
-  as before (about 1 s). Upstream's `PVR_SHADER_COMPILE_RACE`, set for every PowerVR GPU, now creates shader
-  modules and pipelines one at a time: PowerVR drivers crash in `libufwriter`, or make pipelines that draw
-  garbage colors, when several threads compile at once (seen on a GE8320 with driver 1.13 and a BXM-8-256
-  with 1.15). The cache's pipelines (47 to 109 here) take less CPU that way, but no longer use all four cores.
-  Whether the GE8300's driver (DDK 1.19) has the race is untested (see "Not yet verified / open").
+- **Starting a game on Vulkan took about twice as long** in v2.0.1-trimui.1. From the first frame to the game
+  running, with the pipeline cache already full: GTA VCS 7.1 → 13.6 s, Peace Walker 8.5 → 16.8 s, Crash
+  3.0 → 4.5 s. GL starts as before (about 1 s). Upstream's `PVR_SHADER_COMPILE_RACE`, set for every PowerVR GPU,
+  creates shader modules and pipelines one at a time: PowerVR drivers crash in `libufwriter`, or make pipelines
+  that draw garbage colors, when several threads compile at once (seen on a GE8320 with driver 1.13 and a
+  BXM-8-256 with 1.15). The cache's pipelines (47 to 109 here) take less CPU that way, but no longer use all
+  four cores. The GE8300's driver doesn't have the race, so commit 5 turns the lock off here (next section).
 - **SAS mixing moved onto the emulator thread.** `SeparateSASThread` became `SASMixingThread`, off by default,
   so the `SeparateSASThread = True` in spruce's configs is ignored now. It makes no measurable difference
   here: with `SASMixingThread` on, the three games ran within 0.5 % of it off.
@@ -144,6 +148,39 @@ settings; GTA VCS, Crash Tag Team Racing and Peace Walker; `docs/results/fronten
 - The shader cache versions didn't change, so existing caches stay valid.
 - Checked on the three games above, on both backends. The other nine in "Verified on a Smart Pro" weren't
   rerun.
+
+### The PowerVR shader compile race on the GE8300 (commit 5)
+
+Upstream saw the race on a BXM-8-256 with driver 1.15 (9 of 250 cold-cache runs of a 38-pipeline frame dump
+crashed or drew wrong colors) and on a GE8320 with driver 1.13 (5 of about 145): about one pipeline in 1,100.
+The GE8300 with driver 1.19@6345021 doesn't show it. Measured with `devtools/dumpsrun.sh`, which renders the 51
+frametests dumps with headless on Vulkan, a new process each run, on four cores at 1.8 GHz
+(`docs/results/dumps-pvr-shader-compile-race-2026-12-16.tsv`):
+
+| Runs | Pipelines compiled | Of them while another compiled | Crashes | Screenshots unlike the reference |
+|---|---|---|---|---|
+| 3 with the lock, empty cache (the reference) | 4,536 | none | 0 | none between its runs |
+| 20 without, empty cache | 30,240 | 28,593 (up to 8 at once) | 0 | 0 of 1,020 |
+| 1 without, empty cache, filling it | 1,588 | 1,509 | 0 | 0 of 51 |
+| 12 without, full cache | 19,884 | 18,776 (up to 7 at once) | 0 | 0 of 612 |
+
+At upstream's rate, the 21 empty-cache runs would have gone wrong about 28 times. None did, which puts this
+driver's rate, if it has the race at all, below a ninth of that (95 % bound). With a full cache, each dump
+starts as a game does, by creating its cached pipelines all at once: 1,323 a run, with no crash and the right
+screenshots. (A wrong pipeline only shows when the dump draws with it, and the cache also holds the
+pipelines of the same game's other dumps.) v2.0-trimui.1 has no lock either: 93 Vulkan benchmark launches on
+this device created 7,254 pipelines from the cache without a crash.
+
+So commit 5 leaves this GPU and driver build out of the workaround, and Vulkan games start as fast as in
+v2.0-trimui.1 again, with a full cache (`docs/results/frontend-ge8300-compiles-2026-12-16.tsv`):
+
+| From the first frame to the game running | v2.0-trimui.1 | v2.0.1-trimui.1 | commit 5 |
+|---|---|---|---|
+| GTA Vice City Stories | 6.9 s | 13.3 s | 6.6 s |
+| Crash Tag Team Racing | 2.9 s | 4.5 s | 2.8 s |
+| Peace Walker | 8.8 s | 16.6 s | 8.4 s |
+
+Speed in game is the same as v2.0.1-trimui.1's (0.0 %, -0.3 %, 0.0 %).
 
 ### The PowerVR Vulkan present bug (commit 3)
 
@@ -271,11 +308,10 @@ game should show 2 every time) and how many frames were written to while on scre
   instead of 2. GL is in the same range, because PPSSPP paces frames by its own clock rather than the panel's
   vblank.
 - **First-time pipeline compiles** take 40–400 ms on the GE8300, causing one-off hitches until the game's
-  Vulkan pipeline cache (`PSP/SYSTEM/CACHE/*.vkshadercache`) is warm. Since 2.0.1 they run one at a time
-  (`PVR_SHADER_COMPILE_RACE`, see "Upstream 2.0.1 on these devices").
-- **Whether the GE8300 needs `PVR_SHADER_COMPILE_RACE`:** it doubles the Vulkan game start. Turning it off for
-  this GPU needs evidence that its driver (DDK 1.19) doesn't have the race. Upstream saw it in 9 of 250
-  cold-cache runs of one frame dump on an affected phone, so ruling it out takes a few hundred runs.
+  Vulkan pipeline cache (`PSP/SYSTEM/CACHE/*.vkshadercache`) is warm.
+- **Other GE8300 drivers:** commit 5 matches driver build 6345021, the one on the Smart Pro dev unit (firmware
+  1.1.1). A device or firmware with another build keeps the lock and the slower Vulkan start until
+  `devtools/dumpsrun.sh` has checked that build.
 - **Heavy scenes run below full speed** at 1.8 GHz (above). Build flags were worth about 1.5 % (LTO, kept);
   the rest would take emulator-side optimisation (bounding-box culling, vertex decode, texture hashing are
   the biggest items at about 7 % each).

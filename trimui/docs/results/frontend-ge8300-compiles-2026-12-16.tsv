@@ -1,0 +1,23 @@
+# Commit 5 (ge, v2.0.1-trimui.1-3-g4298ad1808: no PVR_SHADER_COMPILE_RACE lock on the GE8300 with driver 1.19@6345021) against
+# v2.0.1-trimui.1 (rel, the lock) and v2.0-trimui.1 (old, no lock), Vulkan, full shader caches, bench.sh -r 1 -t 25 -s 12 -w 70000.
+# Seconds from the first frame until the game runs (precompile.py: old / rel / ge): GTA VCS 6.9 / 13.3 / 6.6,
+# Crash Tag Team Racing 2.9 / 4.5 / 2.8, Peace Walker 8.8 / 16.6 / 8.4. Host date 2026-12-16.
+# frontend Thu Dec 17 10:38:54 CST 2026 khz=1800000 gfx=vulkan wall=25 skip=12 rounds=1 env= ballast=0 cool=70000 extra=
+# kernel #899 SMP PREEMPT Fri Nov 28 08:15:47 UTC 2025 fw 1.1.1
+# MemTotal: 3057568 kB MemAvailable: 2726244 kB 
+# build old@/mnt/SDCARD/bench/cfg/c0-r0.ini: a6e7a5b52b19 27208808
+# build rel@/mnt/SDCARD/bench/cfg/c0-sas0.ini: b73410ba2602 27303016
+# build ge@/mnt/SDCARD/bench/cfg/c0-sas0.ini: 6aadf8a40a87 27307112
+# config /mnt/SDCARD/bench/cfg/c0-r0.ini: SeparateSASThread = True;CPUSpeed = 0;GraphicsBackend = 3 (VULKAN);AnisotropyLevel = 4;InflightFrames = 3;SkipGPUReadbackMode = 0;MultiThreading = True;
+# config /mnt/SDCARD/bench/cfg/c0-sas0.ini: SASMixingThread = False;SeparateSASThread = True;CPUSpeed = 0;GraphicsBackend = 3 (VULKAN);AnisotropyLevel = 4;InflightFrames = 3;SkipGPUReadbackMode = 0;MultiThreading = True;
+# config /mnt/SDCARD/bench/cfg/c0-sas0.ini: SASMixingThread = False;SeparateSASThread = True;CPUSpeed = 0;GraphicsBackend = 3 (VULKAN);AnisotropyLevel = 4;InflightFrames = 3;SkipGPUReadbackMode = 0;MultiThreading = True;
+label	game	round	emu_s	wall_s	fps	user_s	sys_s	maxrss_kb	memavail_min_kb	pswpin	pswpout	temp_max_mc	freq_min_khz	online_ok	gpu_avg	ms_p95	rc
+old	vcs	1	19.436	24.955	23.32	73.04	6.84	1206640	2354692	0	0	66022	1800000	1	38.4	47.7	0
+rel	vcs	1	19.469	24.917	23.40	69.70	6.98	1165840	2365348	0	0	67563	1800000	1	39.0	48.2	0
+ge	vcs	1	19.503	24.961	23.40	73.80	6.48	1204192	2355660	0	0	69774	1800000	1	38.4	48.1	0
+old	cttr	1	16.884	24.982	40.51	60.39	6.51	1193264	2468628	0	0	71516	1800000	1	52.7	27.6	0
+rel	cttr	1	16.617	24.996	39.85	58.72	6.13	1172960	2473536	0	0	72320	1800000	1	52.2	27.8	0
+ge	cttr	1	16.550	24.969	39.73	59.69	6.04	1188656	2469880	0	0	72923	1800000	1	51.7	27.9	0
+old	pw	1	20.020	24.963	16.02	57.12	9.41	1232176	2354400	0	0	70645	1800000	1	25.4	62.7	0
+rel	pw	1	19.970	24.900	16.02	53.60	10.12	1207680	2360440	0	0	70243	1800000	1	25.9	62.6	0
+ge	pw	1	20.020	24.963	16.02	57.63	9.62	1224224	2357756	0	0	70176	1800000	1	26.0	62.6	0

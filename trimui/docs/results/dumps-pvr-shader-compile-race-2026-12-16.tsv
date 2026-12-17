@@ -1,0 +1,45 @@
+# PVR_SHADER_COMPILE_RACE on the GE8300 (driver 1.19@6345021), Smart Pro, 2026-12-16. devtools/dumps.sh: the 51
+# frametests dumps with PPSSPPHeadless on Vulkan, four cores at 1.8 GHz, a new process each run. lock: v2.0.1-trimui.1's
+# headless (the reference). nolock: the same with --ignore-gpu-bugs=PVR_SHADER_COMPILE_RACE. Both with an empty shader
+# cache. fill, warm: headless built with commit 5's change (no lock on this GPU, so its log warns that
+# --ignore-gpu-bugs=PVR_SHADER_COMPILE_RACE isn't set) and WARM=1; fill made the cache, so each warm dump
+# starts by creating its game's cached pipelines all at once. pipelines: compiles logged; overlapped: compiles that
+# overlapped another by more than 1 ms (a few show under the lock too: each line is logged after the compile ends);
+# differ: screenshots unlike lock's (which were the same in all three lock runs).
+label	run	exit	dumps	seconds	temp_mc	pipelines	overlapped	max_in_flight	screenshots	differ
+lock	1	0	51	131	55101	1512	69	5	51	0
+lock	2	0	51	131	56039	1512	63	4	51	0
+lock	3	0	51	131	57111	1512	58	4	51	0
+nolock	1	0	51	78	66491	1512	1420	7	51	0
+nolock	2	0	51	79	66826	1512	1424	6	51	0
+nolock	3	0	51	78	66491	1512	1430	7	51	0
+nolock	4	0	51	78	68635	1512	1430	6	51	0
+nolock	5	0	51	78	70980	1512	1445	7	51	0
+nolock	6	0	51	78	70980	1512	1436	7	51	0
+nolock	7	0	51	79	71248	1512	1434	6	51	0
+nolock	8	0	51	78	72655	1512	1439	7	51	0
+nolock	9	0	51	78	72320	1512	1434	8	51	0
+nolock	10	0	51	79	70511	1512	1418	6	51	0
+nolock	11	0	51	78	69506	1512	1432	7	51	0
+nolock	12	0	51	77	72119	1512	1433	7	51	0
+nolock	13	0	51	78	73191	1512	1424	6	51	0
+nolock	14	0	51	78	72052	1512	1430	6	51	0
+nolock	15	0	51	79	72052	1512	1417	7	51	0
+nolock	16	0	51	78	72320	1512	1426	8	51	0
+nolock	17	0	51	79	70176	1512	1430	7	51	0
+nolock	18	0	51	78	73325	1512	1434	7	51	0
+nolock	19	0	51	79	72588	1512	1424	6	51	0
+nolock	20	0	51	78	71851	1512	1433	7	51	0
+fill	1	0	51	80	64414	1588	1509	7	51	0
+warm	1	0	51	80	72454	1657	1579	6	51	0
+warm	2	0	51	81	72387	1657	1554	7	51	0
+warm	3	0	51	81	73459	1657	1575	6	51	0
+warm	4	0	51	81	69908	1657	1556	7	51	0
+warm	5	0	51	80	74531	1657	1574	7	51	0
+warm	6	0	51	81	72588	1657	1559	6	51	0
+warm	7	0	51	81	72655	1657	1567	7	51	0
+warm	8	0	51	81	72923	1657	1567	7	51	0
+warm	9	0	51	81	72722	1657	1561	7	51	0
+warm	10	0	51	81	72722	1657	1554	7	51	0
+warm	11	0	51	80	77211	1657	1578	6	51	0
+warm	12	0	51	82	74598	1657	1552	6	51	0
