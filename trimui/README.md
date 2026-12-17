@@ -11,9 +11,8 @@ Hardware and OS:
 - Allwinner A133P, 4x Cortex-A53, PowerVR Rogue GE8300
 - TinaLinux, glibc 2.33, fbdev only (no KMS)
 
-Status, 2026-12-16: v2.0-trimui.1 is released (on upstream 2.0). `trimui` now has upstream 2.0.1 merged in
-(below), not released yet. Working on the Smart Pro on both backends; Vulkan is the default, and the Vulkan
-stutter that spruce's 1.20 builds have is fixed. Prebuilt binaries are on the
+Status, 2026-12-16: v2.0.1-trimui.1, on upstream 2.0.1. Working on the Smart Pro on both backends; Vulkan is
+the default, and the Vulkan stutter that spruce's 1.20 builds have is fixed. Prebuilt binaries are on the
 [releases page](https://github.com/JuggyMcNutty/ppsspp-powervr-handhelds/releases).
 
 The deliverable has two parts:
