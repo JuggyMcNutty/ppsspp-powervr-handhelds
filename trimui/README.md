@@ -11,7 +11,7 @@ Hardware and OS:
 - Allwinner A133P, 4x Cortex-A53, PowerVR Rogue GE8300
 - TinaLinux, glibc 2.33, fbdev only (no KMS)
 
-Status, 2026-12-16: v2.0.1-trimui.1, on upstream 2.0.1. Working on the Smart Pro on both backends; Vulkan is
+Status, 2026-12-16: v2.0.1-trimui.2, on upstream 2.0.1. Working on the Smart Pro on both backends; Vulkan is
 the default, and the Vulkan stutter that spruce's 1.20 builds have is fixed. Prebuilt binaries are on the
 [releases page](https://github.com/JuggyMcNutty/ppsspp-powervr-handhelds/releases).
 
