@@ -33,7 +33,7 @@ The deliverable has two parts:
 | `trimui/toolchain.cmake` | CMake cross toolchain file |
 | `trimui/deploy.sh` | Copies `work/dist/` (+ test tools) to the device |
 | `trimui/run.sh` | On-device launcher for the dev build (mirrors spruce's `run_ppsspp`) |
-| `trimui/devtools/` | On-device: `cpu.sh` (pin the CPU, all cores online), `circle.sh` (stutter test), `bench.sh` (frontend benchmark), `mkstate.sh` (make benchmark states). Host: `benchrun.sh` (run a bench and wait for it), `benchcmp.py`, `profsum.py`, `jitprof_symbolize.py` |
+| `trimui/devtools/` | On-device: `cpu.sh` (pin the CPU, all cores online), `circle.sh` (stutter test), `bench.sh` (frontend benchmark), `mkstate.sh` (make benchmark states), `dumps.sh` (render the frametests dumps with headless, to check whether a GPU bug workaround is needed). Host: `benchrun.sh` (run a bench and wait for it), `benchcmp.py`, `profsum.py`, `jitprof_symbolize.py`, `dumpsrun.sh` (run `dumps.sh` and wait for it), `dumpscmp.py` |
 | `trimui/probe/` | Small C probes: `vkprobe.c`, `sdltest.c`, `panmon.c` (see "Diagnosing"), `ballast.c` (hold the RAM at retail size) |
 | `trimui/dev/` | Measurement-only patches and scripts kept out of the code (profiling, timing logs, build variants) |
 | `trimui/spruce-configs/` | Suggested `ppsspp-<device>.ini` defaults for spruceOS (accurate settings, Vulkan), with a README |
