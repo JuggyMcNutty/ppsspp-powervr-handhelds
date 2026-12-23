@@ -22,10 +22,22 @@ rm -f /tmp/pan-$TAG.txt
 (./run.sh "$ROM" --graphics="$BE" --state="$STATE" "$@" &)
 for _ in $(seq 1 15); do pidof PPSSPPSDL_TrimUI >/dev/null && break; sleep 1; done
 sleep 25   # boot + state load + shader compile
-{ echo 3 0 -32767; echo 0 0 1; sleep 26; echo 3 0 0; echo 0 0 1; echo 0 0 0; } | /mnt/SDCARD/spruce/bin64/sendevent /dev/input/event3 &
+# The pad's event node (TRIMUI Player1, event3 on the Smart Pro).
+EV=$(awk '/^N: /{pad = ($0 ~ /TRIMUI Player1/)} pad && /^H: /{for (i = 1; i <= NF; i++) if ($i ~ /^event/) {print "/dev/input/" $i; exit}}' /proc/bus/input/devices)
+# trimui_inputd sends the real stick position whenever it changes. A stick that jitters at rest (the dev
+# unit's left stick sits near +5000 and reports a new value every 16 ms) replaces the injected position
+# within milliseconds, and the player never moves. Stop it while the stick is held.
+INPUTD=$(pidof trimui_inputd)
+trap '[ -n "$INPUTD" ] && kill -CONT $INPUTD' EXIT
+trap 'exit 1' INT TERM HUP
+[ -n "$INPUTD" ] && kill -STOP $INPUTD
+{ echo 3 0 -32767; echo 0 0 1; sleep 26; echo 3 0 0; echo 0 0 1; echo 0 0 0; } | /mnt/SDCARD/spruce/bin64/sendevent "${EV:-/dev/input/event3}" &
+HOLD=$!
 sleep 4
 ./panmon 20 > /tmp/pan-$TAG.txt
 MID=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq)
+wait $HOLD
+[ -n "$INPUTD" ] && kill -CONT $INPUTD
 sleep 3
 killall PPSSPPSDL_TrimUI 2>/dev/null; sleep 3; killall -9 PPSSPPSDL_TrimUI 2>/dev/null; killall -CONT MainUI 2>/dev/null
 echo "## $TAG ($BE $*) cpu=$MID"
