@@ -11,8 +11,9 @@ Hardware and OS:
 - Allwinner A133P, 4x Cortex-A53, PowerVR Rogue GE8300
 - TinaLinux, glibc 2.33, fbdev only (no KMS)
 
-Status, 2026-12-16: v2.0.1-trimui.2, on upstream 2.0.1. Working on the Smart Pro on both backends; Vulkan is
-the default, and the Vulkan stutter that spruce's 1.20 builds have is fixed. Prebuilt binaries are on the
+Status, 2026-12-23: branch `trimui` is on upstream 2.0.2, tested on the Smart Pro but not released yet (the
+latest release, v2.0.1-trimui.2, is on 2.0.1). Working on the Smart Pro on both backends; Vulkan is the
+default, and the Vulkan stutter that spruce's 1.20 builds have is fixed. Prebuilt binaries are on the
 [releases page](https://github.com/JuggyMcNutty/ppsspp-powervr-handhelds/releases).
 
 The deliverable has two parts:
@@ -25,7 +26,7 @@ The deliverable has two parts:
 
 | Path | What |
 |---|---|
-| `..` (the repo) | hrydgard/ppsspp `v2.0.1` plus our commits, branch **`trimui`** (below) |
+| `..` (the repo) | hrydgard/ppsspp `v2.0.2` plus our commits, branch **`trimui`** (below) |
 | `trimui/env.sh` | Paths shared by the scripts (toolchain, sysroot, `work/`, device address) |
 | `trimui/setup-sysroot.sh` | Downloads the Bootlin toolchain and the TrimUI SDK, assembles `work/.cache/sysroot` |
 | `trimui/build-sdl3.sh` | Static SDL 3.4.22 (+ `sdl3/0001-video-add-pvrfb-driver.patch`) and SDL3_ttf 3.2.2 |
@@ -80,7 +81,7 @@ writes the zip, the `.debug` binary and `SHA256SUMS` to `work/release/`.
 
 ## Changes
 
-### PPSSPP, branch `trimui` (`git diff v2.0.1 trimui -- . ':!trimui'`)
+### PPSSPP, branch `trimui` (`git diff v2.0.2 trimui -- . ':!trimui'`)
 
 All the changes are generic, guarded by platform or vendor, and written so they could go upstream.
 
@@ -123,6 +124,33 @@ The old spruce patches that 2.0 no longer needs:
 - fullscreen and hide-cursor patches: SDL3 + pvrfb.
 - `no-mute-secondary`: spruce runs one instance.
 - `SDL_GL_ALPHA_SIZE 0`: the pvrfb layer fix below covers it.
+
+### Upstream 2.0.2 on these devices
+
+Merged on 2026-12-23 (`180e168725`) without conflicts: 151 upstream commits besides merges, 15 of them in files
+our commits also change. Measured on the Smart Pro against the build before the merge (`923f15a392`), old and
+new alternating, at 1.8 GHz with accurate settings:
+
+- **Speed in game is unchanged** on Vulkan: +0.1 %, -1.1 %, +0.1 % (GTA VCS, Crash Tag Team Racing, Peace
+  Walker; `devtools/bench.sh`, three rounds of 8 s, so noisier than the 2.0.1 runs below;
+  `docs/results/frontend-upstream-2.0.2-vulkan-2026-12-23.tsv`). GL wasn't benchmarked.
+- **Frame pacing is within the run-to-run spread, and the Vulkan present fix still holds.** In the stutter
+  test (GTA VCS), no frame was written to while on screen in any of 18 runs. Frames shown for exactly two
+  refreshes: Vulkan 90.7–96.3 %, median 95.4 % (2.0.1: 94.3–97.3 %, median 96.8 %; six runs each), GL
+  90.7–95.0 %, median 92.2 % (92.3–94.2 %, median 94.0 %; three runs each). The two 90.7 % runs came first
+  (`docs/results/circle-upstream-2.0.2-2026-12-23.tsv`).
+- **Shader caches are rebuilt once.** 2.0.2 gives the GL, Vulkan and Metal caches one version number, 70,
+  above all the old ones, so each game compiles its shaders and pipelines again on its first start (the
+  40–400 ms hitches under "Not yet verified / open").
+- A PowerVR Rogue workaround for stencil writes from discarded fragments came and went before 2.0.2
+  (`552b73efb1`, reverted in `2bc4b3a0b0` because it cost PowerVR its early depth test), so the GE8300 renders
+  as in 2.0.1 there.
+- On Vulkan, a framebuffer image that can't be created now asserts (`5ec73d5300`) instead of being handled, so
+  running out of GPU memory ends the process. Not seen here (see the 1 GB units below).
+- On our `VK_KHR_display` path, a failed acquire or present now recreates the swapchain, and a failed
+  recreation is retried. No acquire or present failed in these tests.
+- Rechecked on 2.0.2: the pspautotests cube on both backends, GTA VCS on both, Crash Tag Team Racing and Peace
+  Walker on Vulkan. The other nine games in "Verified on a Smart Pro" weren't rerun.
 
 ### Upstream 2.0.1 on these devices
 
@@ -258,6 +286,11 @@ sh circle.sh mytest "/mnt/SDCARD/Roms/PSP/<game>.chd" /path/to/state.ppst vulkan
 
 It holds the left stick for about 20 s and reports how many refreshes each shown frame stayed up (a 30 fps
 game should show 2 every time) and how many frames were written to while on screen (should be about 0).
+- While the stick is held, `trimui_inputd` is stopped, so the pad's buttons don't respond. It sends the
+  stick's real position whenever it changes, about every 16 ms for a stick that jitters at rest (the dev
+  unit's left stick rests near +5000), and that replaces the injected one.
+- Watch that the player runs in a circle. If they don't, the stick never reached the game and the numbers
+  don't measure fast camera motion.
 
 ## Diagnosing
 
@@ -284,7 +317,9 @@ game should show 2 every time) and how many frames were written to while on scre
   - Call of Duty RtV, Castlevania DXC, Crash Tag Team Racing, Def Jam FFNY, Family Guy
   - FFT WotL, God of War GoS, Godfather Mob Wars, GTA LCS, GTA VCS
   - Hot Shots Golf OT2, MGS Peace Walker
-- At 1x resolution, no frameskip and 1.8 GHz, most of them run at full speed in ordinary play. The heaviest
+- The pspautotests ELF demos now crash at start, in 2.0.1 and 2.0.2 builds alike, while the cube still renders:
+  see the 64 MB homebrew item below.
+- At 1x resolution, no frameskip and 1.8 GHz, most of the games run at full speed in ordinary play. The heaviest
   scenes don't: measured in the frontend with accurate settings, GTA VCS on a busy street runs at about 77 %
   (23 of 30 fps), Crash Tag Team Racing's hub at about 66 %, Peace Walker's first area at about 80 %. The
   limit is the emulator thread on the Cortex-A53, not the GPU or the Vulkan fix; see
@@ -316,7 +351,15 @@ game should show 2 every time) and how many frames were written to while on scre
   the rest would take emulator-side optimisation (bounding-box culling, vertex decode, texture hashing are
   the biggest items at about 7 % each).
 - **Memory on 1 GB retail units:** the frontend's peak RSS is about 1.2 GB with the GPU's share. Held to
-  1 GB with `probe/ballast.c`, the heavy scenes swapped into zram. Not checked on a retail unit.
+  1 GB with `probe/ballast.c`, the heavy scenes swapped into zram. Not checked on a retail unit. Since 2.0.2,
+  a Vulkan framebuffer image that can't be allocated ends the process (`5ec73d5300`).
+- **Homebrew with 64 MB of RAM crashes with SIGBUS.** spruce links `/dev/shm` to `/tmp/shm`, a 64 MiB tmpfs,
+  and PPSSPP keeps the emulated PSP's memory in a shared-memory file there (`/ppsspp_0.ram`). An ELF or a
+  homebrew PBP gets a PSP-2000's 64 MB, which with the rest of the memory map doesn't fit: the pspautotests ELF
+  demos die as the file fills the tmpfs (60 MiB seen just before), with 2.0.1 and 2.0.2 builds alike. The cube
+  demo (32 MB) takes about 29 MiB and runs, as do the commercial games tried. A game with `MEMSIZE=1` in its
+  PARAM.SFO gets 64 MB too (none was tried). A fix would take that memory from `memfd_create`, or fall back to
+  `/tmp` when `/dev/shm` is too small (`Common/MemArenaPosix.cpp`).
 - **MGS Peace Walker** needs START on its title screen; one dev unit had a dead START button, which looked
   like the game ignoring input. Not a PPSSPP problem.
 - `--jit-profile` segfaults on exit in the SDL frontend (see "Diagnosing").

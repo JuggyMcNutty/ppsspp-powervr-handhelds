@@ -1,0 +1,30 @@
+# Upstream 2.0.2 merge (180e168725) against the build before it (923f15a392), Vulkan, bench.sh measuring 8 s from 4 s after the first frame with vblanks (shorter than the 2.0.1 runs, so noisier). Smart Pro, no fan (57-68 C; old and new alternate). Old and new share the shader cache, whose version changed in 2.0.2, so each run started with an empty cache. Two sessions: round 1, then rounds 2-3.
+# frontend Wed Dec 23 12:28:32 CST 2026 khz=1800000 gfx=vulkan wall=8 skip=4 rounds=1 env= ballast=0 cool=0 extra=
+# kernel #899 SMP PREEMPT Fri Nov 28 08:15:47 UTC 2025 fw 1.1.1
+# MemTotal: 3057568 kB MemAvailable: 2728120 kB 
+# build old: ee492df8d138 27307112
+# build new: e0dcafd568c8 27380872
+# frontend Wed Dec 23 12:31:49 CST 2026 khz=1800000 gfx=vulkan wall=8 skip=4 rounds=2 env= ballast=0 cool=0 extra=
+# kernel #899 SMP PREEMPT Fri Nov 28 08:15:47 UTC 2025 fw 1.1.1
+# MemTotal: 3057568 kB MemAvailable: 2730988 kB 
+# build old: ee492df8d138 27307112
+# build new: e0dcafd568c8 27380872
+label	game	round	emu_s	wall_s	fps	user_s	sys_s	maxrss_kb	memavail_min_kb	pswpin	pswpout	temp_max_mc	freq_min_khz	online_ok	gpu_avg	ms_p95	rc
+old	vcs	1	5.806	7.937	21.92	43.85	3.97	1209648	2308060	0	0	56642	1800000	1	39.8	52.9	0
+new	vcs	1	5.072	7.746	19.75	31.21	3.02	1287616	2290648	0	0	59121	1800000	1	37.8	59.4	0
+old	cttr	1	4.755	7.970	35.76	30.56	3.28	1193088	2424976	0	0	60126	1800000	1	51.9	32.2	0
+new	cttr	1	4.655	7.983	34.95	27.50	3.08	1253712	2406572	0	0	61466	1800000	1	50.3	32.9	0
+old	pw	1	6.356	7.882	16.11	39.55	5.13	1224592	2309476	0	0	61265	1800000	1	26.7	63.0	0
+new	pw	1	5.122	6.641	16.11	27.03	3.61	1357728	2277620	0	0	62605	1800000	1	26.9	87.8	0
+old	vcs	2	5.005	7.652	19.73	30.92	3.18	1341232	2277804	0	0	60461	1800000	1	38.0	61.4	0
+new	vcs	2	5.072	7.749	19.74	31.23	3.27	1337792	2279820	0	0	62002	1800000	1	38.3	68.6	0
+old	cttr	2	4.671	7.974	35.11	27.37	2.94	1263392	2406128	0	0	62404	1800000	1	51.1	32.0	0
+new	cttr	2	4.655	7.971	35.00	27.16	3.09	1258640	2406920	0	0	63744	1800000	1	50.0	32.8	0
+old	pw	2	4.972	6.428	16.18	27.06	3.67	1334384	2284216	0	0	64146	1800000	1	26.7	91.8	0
+new	pw	2	5.422	6.984	16.18	27.54	3.55	1360448	2276896	0	0	64548	1800000	1	27.4	92.8	0
+old	vcs	3	5.038	7.752	19.61	30.91	3.04	1293760	2289192	0	0	64950	1800000	1	37.8	64.2	0
+new	vcs	3	4.938	7.554	19.73	30.90	3.06	1287152	2290656	0	0	65955	1800000	1	38.3	62.7	0
+old	cttr	3	4.705	7.978	35.35	27.55	2.99	1261024	2405584	0	0	66692	1800000	1	50.5	32.6	0
+new	cttr	3	4.638	7.972	34.87	27.30	2.79	1256608	2407104	0	0	67161	1800000	1	50.8	32.5	0
+old	pw	3	5.472	7.074	16.11	27.08	3.57	1359984	2277436	0	0	67295	1800000	1	28.1	124.8	0
+new	pw	3	5.222	6.744	16.16	26.92	3.65	1351888	2278468	0	0	67161	1800000	1	27.4	87.5	0

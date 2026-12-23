@@ -1,0 +1,21 @@
+# Stutter test: devtools/circle.sh (trimui_inputd stopped while the stick is held), GTA VCS from the bench state, 1.8 GHz, 20 s of panel flips a run. new = 180e168725 (v2.0.2-25), old = 923f15a392 (v2.0.1-trimui.1-6). Rows in the order they ran; old and new share the shader cache, whose version changed in 2.0.2, so every run after the two a1 rows started with an empty one.
+# h1/h2/h3/h4plus: shown frames that stayed up for 1/2/3/4+ refreshes (a 30 fps game should show 2); tears: frames written to while on screen. Panel captures during the hold (rows a1 and g1-g6) show the player running in a circle.
+build	backend	run	h1	h2	h3	h4plus	flips	tears
+new	vulkan	a1	35	543	20	1	599	0
+new	gles3	a1	35	544	20	1	600	0
+old	vulkan	b1	23	566	11	0	600	0
+old	gles3	b1	24	564	12	0	600	0
+new	vulkan	c1	22	568	8	1	599	0
+new	gles3	c1	30	553	16	1	600	0
+old	vulkan	d1	14	584	2	0	600	0
+old	gles3	d1	23	565	12	0	600	0
+new	vulkan	e1	22	569	8	1	600	0
+new	gles3	e1	21	570	9	0	600	0
+old	vulkan	f1	15	580	4	0	599	0
+old	gles3	f1	30	554	15	1	600	0
+new	vulkan	g1	17	576	6	0	599	0
+old	vulkan	g2	15	580	4	0	599	0
+new	vulkan	g3	17	578	5	0	600	0
+old	vulkan	g4	19	574	7	0	600	0
+new	vulkan	g5	19	576	4	1	600	0
+old	vulkan	g6	15	582	3	0	600	0
