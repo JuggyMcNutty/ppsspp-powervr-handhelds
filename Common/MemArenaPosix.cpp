@@ -23,6 +23,10 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
+#if defined(__linux__) && !defined(NO_MMAP)
+#include <linux/magic.h>
+#include <sys/vfs.h>
+#endif
 #include <cerrno>
 #include <cstring>
 #include <string>
@@ -51,23 +55,54 @@ bool MemArena::NeedsProbing() {
 	return false;
 }
 
+#ifndef NO_MMAP
+#ifdef __linux__
+// The free space of the tmpfs that dir is on, or 0 if it isn't on one.
+static u64 TmpfsFreeSpace(const char *dir) {
+	struct statfs fs;
+	if (statfs(dir, &fs) != 0 || fs.f_type != TMPFS_MAGIC) {
+		return 0;
+	}
+	// A tmpfs without a size limit reports no blocks.
+	return fs.f_blocks == 0 ? UINT64_MAX : (u64)fs.f_bavail * fs.f_bsize;
+}
+#endif
+
+// Whether /dev/shm is too small for the memory file (spruceOS mounts one of 64 MB) and /tmp is a tmpfs with more
+// room. ftruncate and mmap succeed on a tmpfs that's too small, and the first page past its limit raises SIGBUS.
+// size counts the mirrored views too, so it's about five times what the file really takes.
+static bool ShouldUseTmp(size_t size) {
+#ifdef __linux__
+	const u64 shmFree = TmpfsFreeSpace("/dev/shm");
+	return shmFree < size && TmpfsFreeSpace("/tmp") > shmFree;
+#else
+	return false;
+#endif
+}
+#endif
+
 bool MemArena::GrabMemSpace(size_t size) {
 #ifndef NO_MMAP
 	constexpr mode_t mode = S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH;
 
 	// Try a few times in case multiple instances are started near each other.
 	char ram_temp_filename[128]{};
-	bool is_shm = false;
+	const bool use_tmp = ShouldUseTmp(size);
+	bool unlinked = false;
 	for (int i = 0; i < 256; ++i) {
-		snprintf(ram_temp_filename, sizeof(ram_temp_filename), "/ppsspp_%d.ram", i);
+		snprintf(ram_temp_filename, sizeof(ram_temp_filename), "%s/ppsspp_%d.ram", use_tmp ? "/tmp" : "", i);
 		// This opens atomically, so will fail if another process is starting.
-		fd = shm_open(ram_temp_filename, O_RDWR | O_CREAT | O_EXCL, mode);
+		if (use_tmp) {
+			fd = open(ram_temp_filename, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, mode);
+		} else {
+			fd = shm_open(ram_temp_filename, O_RDWR | O_CREAT | O_EXCL, mode);
+		}
 		if (fd >= 0) {
-			INFO_LOG(Log::MemMap, "Got shm file: %s", ram_temp_filename);
-			is_shm = true;
+			INFO_LOG(Log::MemMap, "Got %s file: %s", use_tmp ? "tmpfs" : "shm", ram_temp_filename);
+			unlinked = true;
 			// Our handle persists per POSIX, so no need to keep it around.
-			if (shm_unlink(ram_temp_filename) != 0) {
-				WARN_LOG(Log::MemMap, "Failed to shm_unlink %s", ram_temp_file.c_str());
+			if ((use_tmp ? unlink(ram_temp_filename) : shm_unlink(ram_temp_filename)) != 0) {
+				WARN_LOG(Log::MemMap, "Failed to unlink %s", ram_temp_filename);
 			}
 			break;
 		}
@@ -92,7 +127,7 @@ bool MemArena::GrabMemSpace(size_t size) {
 		return false;
 	}
 	// delete immediately, we keep the fd so it still lives
-	if (!is_shm && unlink(ram_temp_file.c_str()) != 0) {
+	if (!unlinked && unlink(ram_temp_file.c_str()) != 0) {
 		WARN_LOG(Log::MemMap, "Failed to unlink %s", ram_temp_file.c_str());
 	}
 	if (ftruncate(fd, size) != 0) {
