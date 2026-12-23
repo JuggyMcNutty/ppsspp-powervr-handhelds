@@ -439,6 +439,8 @@ public:
 	// GPUCommonHW's FramebufferDirty() (really = false) and FramebufferReallyDirty() (really = true),
 	// which each consume their own flags.
 	bool ConsumeDisplayDirty(bool really);
+	// Whether a buffer the game displays got real (not skipped) drawing since the last flip, and hasn't shown it yet.
+	bool HasUnshownDrawing() const;
 	u32 DisplayFramebufStride() const {
 		return displayStride_;
 	}

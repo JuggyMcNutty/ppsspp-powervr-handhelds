@@ -959,6 +959,8 @@ void __DisplayFlip(int cyclesLate) {
 
 	// Setting CORE_NEXTFRAME (which Core_NextFrame does) causes a swap.
 	const bool fbReallyDirty = gpu->FramebufferReallyDirty();
+	const FramebufferManagerCommon *fbManager = gpu->GetFramebufferManagerCommon();
+	const bool drewFrame = fbReallyDirty || !fbManager || fbManager->HasUnshownDrawing();
 
 	bool nextFrame = false;
 
@@ -996,6 +998,12 @@ void __DisplayFlip(int cyclesLate) {
 		maxFrameskip = frameSkipNum;
 	}
 	if (numSkippedFrames >= maxFrameskip || gpu->GetRecorder()->IsActivePending()) {
+		skipFrame = false;
+	}
+	// Some games flip more often than they draw. If we weren't skipping but nothing was drawn, hold off until
+	// something is, or every draw could land in a skipped frame. Then we'd never present, and never get back to
+	// the host, which handles input and quitting too.
+	if (!drewFrame && !(gstate_c.skipDrawReason & SKIPDRAW_SKIPFRAME)) {
 		skipFrame = false;
 	}
 

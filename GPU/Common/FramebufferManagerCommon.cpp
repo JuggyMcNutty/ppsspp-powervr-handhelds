@@ -271,6 +271,16 @@ bool FramebufferManagerCommon::ConsumeDisplayDirty(bool really) {
 	return dirty;
 }
 
+bool FramebufferManagerCommon::HasUnshownDrawing() const {
+	for (const VirtualFramebuffer *vfb : vfbs_) {
+		const bool displayed = (vfb->usageFlags & FB_USAGE_DISPLAYED_FRAMEBUFFER) != 0;
+		if (displayed && vfb->reallyDirtyAfterDisplay && std::max(vfb->last_frame_render, vfb->last_frame_used) == gpuStats.totals.numFlips) {
+			return true;
+		}
+	}
+	return false;
+}
+
 // Heuristics to figure out the size of FBO to create.
 // TODO: Possibly differentiate on whether through mode is used (since in through mode, viewport is meaningless?)
 void FramebufferManagerCommon::EstimateDrawingSize(u32 fb_address, int fb_stride, GEBufferFormat fb_format, int viewport_width, int viewport_height, int region_width, int region_height, int scissor_width, int scissor_height, int &drawing_width, int &drawing_height) {
