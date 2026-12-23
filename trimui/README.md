@@ -110,6 +110,8 @@ All the changes are generic, guarded by platform or vendor, and written so they 
    - 2.0.1's `PVR_SHADER_COMPILE_RACE` creates shader modules and pipelines one at a time on every PowerVR GPU,
      which doubled the Vulkan game start here. This GPU and driver build don't have the race (see "The PowerVR
      shader compile race on the GE8300"), so they're left out of it. Other GE8300 drivers keep the lock.
+6. **MemArena: Keep the PSP's memory in /tmp when /dev/shm is too small for it**
+   - Fixes homebrew that crashed with SIGBUS on spruce. Details are in "The PSP's memory and spruce's /dev/shm".
 
 Dropped in the upstream 2.0.1 merge, because upstream now does the same:
 - **The GE8300 GL copy fix** (`thin3d_gl.cpp`): the GE8300 lists `GL_EXT_copy_image` but has no
@@ -149,8 +151,8 @@ new alternating, at 1.8 GHz with accurate settings:
   running out of GPU memory ends the process. Not seen here (see the 1 GB units below).
 - On our `VK_KHR_display` path, a failed acquire or present now recreates the swapchain, and a failed
   recreation is retried. No acquire or present failed in these tests.
-- Rechecked on 2.0.2: the pspautotests cube on both backends, GTA VCS on both, Crash Tag Team Racing and Peace
-  Walker on Vulkan. The other nine games in "Verified on a Smart Pro" weren't rerun.
+- Rechecked on 2.0.2: the pspautotests 3D demos on both backends (with commit 6), GTA VCS on both, Crash Tag Team
+  Racing and Peace Walker on Vulkan. The other nine games in "Verified on a Smart Pro" weren't rerun.
 
 ### Upstream 2.0.1 on these devices
 
@@ -241,6 +243,28 @@ with an IMGTEC device. The present is issued from the render thread, so emulatio
 of waiting onto the render thread, but the games are limited by the emulator thread, so removing it again
 gains nothing (GTA VCS, Crash Tag Team Racing and Peace Walker within 2 %, inside the noise). It stays.
 
+### The PSP's memory and spruce's /dev/shm (commit 6)
+
+PPSSPP keeps the emulated PSP's memory in a shared-memory file. On the Smart Pro the firmware links `/dev/shm`
+to `/tmp/shm`, and spruce mounts a 64 MiB tmpfs there at every boot, for PortMaster (`ensure_dev_shm` in its
+`helperFunctions.sh`). The file takes up to 40 MiB for a game, but up to 72 MiB with a PSP-2000's 64 MB of RAM,
+which homebrew gets (and a game with `MEMSIZE=1` in its PARAM.SFO; none was tried). Running out of room there
+is a SIGBUS. With the pspautotests ELF demos:
+
+| | Before | Commit 6 |
+|---|---|---|
+| PSP firmware installed (`PSP/NAND`) | crash while loading, at 64 MiB | run |
+| No firmware | run, at 61 MiB | run |
+| No firmware, spruce's save-and-quit (SIGUSR1) | crash, no state written: saving reads all of the RAM | saves, and the state loads |
+
+The file now goes to `/tmp` (a tmpfs of half the RAM) when `/dev/shm` has less room than the file's size and
+`/tmp` is a tmpfs with more. The size counts mirrored views too, 212 MiB for a 32 MB game, so with spruce's
+mount in place every game's memory is in `/tmp`.
+
+Moving the games made no measurable difference: GTA VCS -0.3 %, Crash Tag Team Racing -0.9 %, Peace Walker
+0.0 %, inside the 1–2 % between runs (`docs/results/frontend-memory-in-tmp-2026-12-23.tsv`). The stutter test
+gave 95.5 % two-refresh frames on Vulkan and 93.3 % on GL, with none written to while on screen.
+
 ### SDL3 `pvrfb` video driver (`trimui/sdl3/0001-video-add-pvrfb-driver.patch`)
 
 2.0 only supports SDL3, and SDL3 has no backend for an fbdev PowerVR blob. `pvrfb` is a small driver
@@ -317,8 +341,6 @@ game should show 2 every time) and how many frames were written to while on scre
   - Call of Duty RtV, Castlevania DXC, Crash Tag Team Racing, Def Jam FFNY, Family Guy
   - FFT WotL, God of War GoS, Godfather Mob Wars, GTA LCS, GTA VCS
   - Hot Shots Golf OT2, MGS Peace Walker
-- The pspautotests ELF demos now crash at start, in 2.0.1 and 2.0.2 builds alike, while the cube still renders:
-  see the 64 MB homebrew item below.
 - At 1x resolution, no frameskip and 1.8 GHz, most of the games run at full speed in ordinary play. The heaviest
   scenes don't: measured in the frontend with accurate settings, GTA VCS on a busy street runs at about 77 %
   (23 of 30 fps), Crash Tag Team Racing's hub at about 66 %, Peace Walker's first area at about 80 %. The
@@ -353,13 +375,6 @@ game should show 2 every time) and how many frames were written to while on scre
 - **Memory on 1 GB retail units:** the frontend's peak RSS is about 1.2 GB with the GPU's share. Held to
   1 GB with `probe/ballast.c`, the heavy scenes swapped into zram. Not checked on a retail unit. Since 2.0.2,
   a Vulkan framebuffer image that can't be allocated ends the process (`5ec73d5300`).
-- **Homebrew with 64 MB of RAM crashes with SIGBUS.** spruce links `/dev/shm` to `/tmp/shm`, a 64 MiB tmpfs,
-  and PPSSPP keeps the emulated PSP's memory in a shared-memory file there (`/ppsspp_0.ram`). An ELF or a
-  homebrew PBP gets a PSP-2000's 64 MB, which with the rest of the memory map doesn't fit: the pspautotests ELF
-  demos die as the file fills the tmpfs (60 MiB seen just before), with 2.0.1 and 2.0.2 builds alike. The cube
-  demo (32 MB) takes about 29 MiB and runs, as do the commercial games tried. A game with `MEMSIZE=1` in its
-  PARAM.SFO gets 64 MB too (none was tried). A fix would take that memory from `memfd_create`, or fall back to
-  `/tmp` when `/dev/shm` is too small (`Common/MemArenaPosix.cpp`).
 - **MGS Peace Walker** needs START on its title screen; one dev unit had a dead START button, which looked
   like the game ignoring input. Not a PPSSPP problem.
 - `--jit-profile` segfaults on exit in the SDL frontend (see "Diagnosing").
