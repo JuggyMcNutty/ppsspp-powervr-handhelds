@@ -452,8 +452,10 @@ static bool CompressZstd(const u8 *data, size_t size, std::vector<u8> *out) {
 	if (!ctx) {
 		return false;
 	}
+	// Level 1, because small cores are far slower at higher ones: for a 38 MB state, with the game running too, a
+	// Cortex-A53 takes 1 s at level 1 and 9 s at the default (3), which saves 8% of the size.
 	// TODO: If free disk space is low, we could max this out to 22?
-	ZSTD_CCtx_setParameter(ctx, ZSTD_c_compressionLevel, ZSTD_CLEVEL_DEFAULT);
+	ZSTD_CCtx_setParameter(ctx, ZSTD_c_compressionLevel, 1);
 	ZSTD_CCtx_setParameter(ctx, ZSTD_c_checksumFlag, 1);
 	ZSTD_CCtx_setPledgedSrcSize(ctx, size);
 	// States typically compress 3-4x.
