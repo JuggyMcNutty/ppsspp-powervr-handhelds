@@ -12,7 +12,7 @@
 # WARM=1 keeps the shader cache (memstick/PSP/SYSTEM/CACHE) between runs, so each dump starts by creating its
 # game's cached pipelines all at once, as the frontend does when a game starts. A run with an empty cache fills it.
 #
-# For the whole call, spruce's menu is paused (as bench.sh does) and the CPU is pinned like spruce's
+# For the whole call, spruce's menu is closed (as bench.sh does) and the CPU is pinned like spruce's
 # Performance mode: four cores at 1.8 GHz.
 DIR=$(cd "$(dirname "$0")" && pwd)
 cd "$DIR" || exit 1
@@ -20,24 +20,27 @@ LABEL=${1:?usage: dumps.sh LABEL RUNS [PPSSPPHeadless options...]}
 RUNS=${2:?usage: dumps.sh LABEL RUNS [PPSSPPHeadless options...]}
 shift 2
 CPU=/mnt/SDCARD/Emu/PSP/ppsspp2/cpu.sh
+MENUSH=/mnt/SDCARD/Emu/PSP/ppsspp2/menu.sh
 PIDFILE=/tmp/bench.pid
 if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
 	echo "a bench is running (pid $(cat "$PIDFILE"))" >&2
 	exit 2
 fi
 echo $$ >"$PIDFILE"
-FROZEN=
-for p in $(pgrep -f 'spruce/scripts/principal.sh') $(pgrep -f 'MainUI'); do
-	[ "$p" != $$ ] && kill -STOP "$p" 2>/dev/null && FROZEN="$FROZEN $p"
-done
+MENU=$(sh "$MENUSH" close)
+PINNER=
 cleanup() {
-	[ -n "$FROZEN" ] && kill -CONT $FROZEN 2>/dev/null
+	[ -n "$PINNER" ] && kill "$PINNER" 2>/dev/null
+	[ "$MENU" = closed ] && sh "$MENUSH" open
 	sh "$CPU" restore >/dev/null 2>&1
 	rm -f "$PIDFILE"
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
 sh "$CPU" 1800000
+# Re-pin every 2 s anyway, in case something else (a watchdog, a hotkey) changes the clock or cores.
+(while :; do sleep 2; sh "$CPU" 1800000 >/dev/null 2>&1; done) &
+PINNER=$!
 
 mkdir -p logs shots
 i=$(grep -c "^$LABEL	" runs.tsv 2>/dev/null)

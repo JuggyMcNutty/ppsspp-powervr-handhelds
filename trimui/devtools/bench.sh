@@ -55,7 +55,7 @@ if [ "${1:-}" = stop ]; then
 	done
 	kill -KILL -"$P" 2>/dev/null
 	rm -f "$PIDFILE"
-	for p in $(pgrep -f 'spruce/scripts/principal.sh') $(pgrep -f 'MainUI'); do kill -CONT "$p" 2>/dev/null; done
+	sh "$DIR/menu.sh" open
 	for p in $(pgrep -f '/ballast'); do kill -TERM "$p" 2>/dev/null; done
 	echo "stopped"
 	exit 0
@@ -117,12 +117,9 @@ for b in $BUILDS; do
 done
 
 # spruce's menu loop (principal.sh) calls set_smart on every pass, which drops the CPU to its menu
-# clock with cores 1 and 2 offline, and PyUI (MainUI) polls in the background. Both are stopped
-# (SIGSTOP) for the run and resumed on exit, as run.sh does for MainUI.
-FROZEN=""
-for p in $(pgrep -f 'spruce/scripts/principal.sh') $(pgrep -f 'MainUI'); do
-	[ "$p" != $$ ] && kill -STOP "$p" 2>/dev/null && FROZEN="$FROZEN $p"
-done
+# clock with cores 1 and 2 offline, and PyUI (MainUI) polls in the background. Both are out of the way
+# for the run, as while a game started from the menu runs.
+MENU=$(sh "$DIR/menu.sh" close)
 PINNER=""
 BPID=""
 SAMPLER=""
@@ -130,9 +127,8 @@ cleanup() {
 	[ -n "$PINNER" ] && kill "$PINNER" 2>/dev/null
 	[ -n "$SAMPLER" ] && kill "$SAMPLER" 2>/dev/null
 	[ -n "$BPID" ] && kill "$BPID" 2>/dev/null && wait "$BPID" 2>/dev/null
-	# shellcheck disable=SC2086
-	[ -n "$FROZEN" ] && kill -CONT $FROZEN 2>/dev/null
-	FROZEN=""
+	[ "$MENU" = closed ] && sh "$DIR/menu.sh" open
+	MENU=""
 	rm -f "$PIDFILE"
 }
 # On a stop, take the whole group down: the loop runs in a pipeline subshell, and the emulator under it.
@@ -219,7 +215,7 @@ while [ $r -le "$ROUNDS" ]; do
 			RUNENV=""
 			for e in $ENVS; do [ "${e%%=*}" = "$LABEL" ] && RUNENV="$RUNENV ${e#*=}"; done
 			# shellcheck disable=SC2086
-			(cd "$(dirname "$BIN")" && exec env $RUNENV busybox time -f "TIME %e %U %S %M" "$BIN" "$ISO" --fullscreen \
+			(cd "$(dirname "$BIN")" && exec env $RUNENV busybox time -f "TIME %e %U %S" "$BIN" "$ISO" --fullscreen \
 				--graphics="$GFX" --appendconfig="$CFG" --state="$STATE" --profile-log="$LOG.prof" \
 				$EXTRA $GARGS </dev/null >"$LOG.out" 2>"$LOG.err") &
 			RUNNER=$!
@@ -238,7 +234,10 @@ while [ $r -le "$ROUNDS" ]; do
 			sleep $((SKIP + EMU + 2))
 			# The frontend has no timeout. Stop it with SIGTERM (not spruce's SIGUSR1, which would save):
 			# it's busybox time's only child, so find it by parent PID rather than by name.
-			EMUPID=$(awk -v pp=$RUNNER '$1 == "PPid:" && $2 == pp { split(FILENAME, a, "/"); print a[3] }' /proc/[0-9]*/status 2>/dev/null | head -1)
+			EMUPID=$(pgrep -P $RUNNER | head -1)
+			# Its peak memory, from the kernel. BusyBox's time takes ru_maxrss for pages, so its %M is 4 times that.
+			RSS=""
+			[ -n "$EMUPID" ] && RSS=$(awk '/^VmHWM/{print $2}' "/proc/$EMUPID/status" 2>/dev/null)
 			[ -n "$EMUPID" ] && kill -TERM "$EMUPID" 2>/dev/null
 			i=0
 			while kill -0 $RUNNER 2>/dev/null && [ $i -lt 20 ]; do
@@ -282,7 +281,7 @@ while [ $r -le "$ROUNDS" ]; do
 			set -- $(grep -h '^TIME' "$LOG.err" | tail -1)
 			US=${3:-NA}
 			SY=${4:-NA}
-			RSS=${5:-NA}
+			RSS=${RSS:-NA}
 			# The samples of the measured window only (2 per second, SKIP s after the game started).
 			STATS=$(awk -v from=$((S0 + SKIP * 2)) '
 				NR <= from { next }

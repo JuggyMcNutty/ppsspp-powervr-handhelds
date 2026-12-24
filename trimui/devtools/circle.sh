@@ -10,12 +10,20 @@
 #     1-then-3 pairs are the judder you see.
 #   - "written to while on screen": frames that were still changing while the panel showed them
 #     (the PowerVR VK_KHR_display bug fixed in VulkanFrameData.cpp; should be ~0).
-# Needs in the same directory: run.sh, cpu.sh, panmon (trimui/probe/panmon.c) and the PPSSPP binary.
+# Needs in the same directory: run.sh, cpu.sh, menu.sh, panmon (trimui/probe/panmon.c) and the PPSSPP binary.
 TAG=$1; ROM=$2; STATE=$3; BE=${4:-vulkan}
 [ -n "$TAG" ] && [ -f "$ROM" ] && [ -f "$STATE" ] || { echo "usage: $0 <tag> <rom> <state.ppst> [vulkan|gles3]"; exit 1; }
 shift 3; [ $# -gt 0 ] && shift
 D="$(cd "$(dirname "$0")" && pwd)"
 cd "$D" || exit 1
+# A home of its own, with the player's settings but no savestates: with AutoLoadSaveState on (spruce's default),
+# PPSSPP loads the newest one it finds there for the game over the one given here.
+export PSP_HOME=/mnt/SDCARD/bench/circle-home
+LIVE=/mnt/SDCARD/Saves/.config/ppsspp/PSP/SYSTEM
+SYS=$PSP_HOME/.config/ppsspp/PSP/SYSTEM
+mkdir -p "$SYS"
+cp "$LIVE/ppsspp.ini" "$LIVE/controls.ini" "$SYS/" 2>/dev/null
+[ -f "$SYS/ppsspp.ini" ] || { echo "no PPSSPP settings in $LIVE or $SYS"; exit 1; }
 killall PPSSPPSDL_TrimUI 2>/dev/null; sleep 1
 rm -f /tmp/pan-$TAG.txt
 # run.sh holds the CPU at 1.8 GHz for as long as the game runs.
@@ -39,7 +47,7 @@ MID=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq)
 wait $HOLD
 [ -n "$INPUTD" ] && kill -CONT $INPUTD
 sleep 3
-killall PPSSPPSDL_TrimUI 2>/dev/null; sleep 3; killall -9 PPSSPPSDL_TrimUI 2>/dev/null; killall -CONT MainUI 2>/dev/null
+killall PPSSPPSDL_TrimUI 2>/dev/null; sleep 3; killall -9 PPSSPPSDL_TrimUI 2>/dev/null
 echo "## $TAG ($BE $*) cpu=$MID"
 awk 'NR>1{h=int($1/16.69+0.5); c[h]++; n++} END{printf "panel holds (refreshes per shown frame): 1:%d 2:%d 3:%d 4+:%d -> 2-hold %.1f%% of %d flips\n", c[1], c[2], c[3], n-c[1]-c[2]-c[3], n?100*c[2]/n:0, n}' /tmp/pan-$TAG.txt
 awk 'NR>2{n++; if($5=="TEAR")t++} END{printf "written to while on screen: %d of %d\n", t, n}' /tmp/pan-$TAG.txt

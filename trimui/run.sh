@@ -6,13 +6,14 @@
 # spruce's menu loop (principal.sh -> set_smart) otherwise drops it to 1.0-1.4 GHz, which judders, and spruce's
 # menu leaves only cores 0 and 3 online. cpu.sh brings all four online and is re-applied every 2 s.
 # CPU_KHZ=2000000 for "Overclock", CPU_KHZ=0 to leave the governor alone.
+# PSP_HOME: another home than the player's, e.g. /mnt/SDCARD/bench/home.
 DIR="$(cd "$(dirname "$0")" && pwd)"
-export HOME=/mnt/SDCARD/Saves
+export HOME="${PSP_HOME:-/mnt/SDCARD/Saves}"
 export LD_LIBRARY_PATH="/usr/trimui/lib:/usr/lib:/lib:$DIR"
 cd "$DIR" || exit 1
 CPU_KHZ="${CPU_KHZ:-1800000}"
-# spruce's PyUI must let go of the panel and the pad; stop it for the duration.
-if pgrep -f "MainUI" >/dev/null; then killall -STOP MainUI 2>/dev/null; STOPPED=1; fi
+# spruce's PyUI must let go of the panel and the pad.
+MENU=$(sh ./menu.sh close)
 /mnt/SDCARD/spruce/scripts/asound-setup.sh "$HOME" >/dev/null 2>&1
 if [ "$CPU_KHZ" != 0 ] && [ -f ./cpu.sh ]; then
 	sh ./cpu.sh "$CPU_KHZ" >/dev/null
@@ -25,5 +26,5 @@ else
 	./PPSSPPSDL_TrimUI --fullscreen "$@" > /tmp/ppsspp2.log 2>&1
 fi
 RC=$?
-[ -n "$STOPPED" ] && killall -CONT MainUI 2>/dev/null
+[ "$MENU" = closed ] && sh ./menu.sh open
 echo "exit code $RC (log: /tmp/ppsspp2.log)"

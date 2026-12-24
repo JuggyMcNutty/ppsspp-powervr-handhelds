@@ -37,7 +37,7 @@ esac
 export HOME=$BHOME
 export LD_LIBRARY_PATH="/usr/trimui/lib:/usr/lib:/lib:$DIR"
 cd "$DIR" || exit 1
-if pgrep -f "MainUI" >/dev/null; then killall -STOP MainUI 2>/dev/null; STOPPED=1; fi
+MENU=$(sh ./menu.sh close)
 /mnt/SDCARD/spruce/scripts/asound-setup.sh "$HOME" >/dev/null 2>&1
 sh ./cpu.sh 1800000 >/dev/null
 BIN="${BIN:-./PPSSPPSDL_TrimUI}"
@@ -47,6 +47,6 @@ ROM=$1; shift
 BIN="${BIN:-./PPSSPPSDL_TrimUI}"
 "$BIN" "$ROM" --fullscreen --pause-menu-exit "$@" > /tmp/mkstate.log 2>&1
 RC=$?
-[ -n "$STOPPED" ] && killall -CONT MainUI 2>/dev/null
+[ "$MENU" = closed ] && sh ./menu.sh open
 echo "exit code $RC; states:"
 ls -la "$BPSP/PPSSPP_STATE" | grep -v undo

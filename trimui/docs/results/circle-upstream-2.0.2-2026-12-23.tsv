@@ -1,4 +1,4 @@
-# Stutter test: devtools/circle.sh (trimui_inputd stopped while the stick is held), GTA VCS from the bench state, 1.8 GHz, 20 s of panel flips a run. new = 180e168725 (v2.0.2-25), old = 923f15a392 (v2.0.1-trimui.1-6). Rows in the order they ran; old and new share the shader cache, whose version changed in 2.0.2, so every run after the two a1 rows started with an empty one.
+# Stutter test: devtools/circle.sh (trimui_inputd stopped while the stick is held), GTA VCS from the player's own savestate (on foot on the grass at Fort Baxter; PPSSPP auto-loaded it over the bench state it was given), 1.8 GHz, 20 s of panel flips a run. new = 180e168725 (v2.0.2-25), old = 923f15a392 (v2.0.1-trimui.1-6). Rows in the order they ran; old and new share the shader cache, whose version changed in 2.0.2, so every run after the two a1 rows started with an empty one.
 # h1/h2/h3/h4plus: shown frames that stayed up for 1/2/3/4+ refreshes (a 30 fps game should show 2); tears: frames written to while on screen. Panel captures during the hold (rows a1 and g1-g6) show the player running in a circle.
 build	backend	run	h1	h2	h3	h4plus	flips	tears
 new	vulkan	a1	35	543	20	1	599	0
