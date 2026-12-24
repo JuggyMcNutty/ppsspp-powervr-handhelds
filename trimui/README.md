@@ -11,9 +11,10 @@ Hardware and OS:
 - Allwinner A133P, 4x Cortex-A53, PowerVR Rogue GE8300
 - TinaLinux, glibc 2.33, fbdev only (no KMS)
 
-Status, 2026-12-23: branch `trimui` is on upstream 2.0.2, tested on the Smart Pro but not released yet (the
-latest release, v2.0.1-trimui.2, is on 2.0.1). Working on the Smart Pro on both backends; Vulkan is the
-default, and the Vulkan stutter that spruce's 1.20 builds have is fixed. Prebuilt binaries are on the
+Status, 2026-12-23: branch `trimui` is on upstream 2.0.2, tested on the Smart Pro and the Brick Pro (1 GB) but not
+released yet (the latest release, v2.0.1-trimui.2, is on 2.0.1). Both backends work on both devices. Use Vulkan:
+it's the default, its stutter in spruce's 1.20 builds is fixed, and it renders more accurately here than OpenGL
+("OpenGL runs in ES 2 mode"). Prebuilt binaries are on the
 [releases page](https://github.com/JuggyMcNutty/ppsspp-powervr-handhelds/releases).
 
 The deliverable has two parts:
@@ -34,7 +35,7 @@ The deliverable has two parts:
 | `trimui/toolchain.cmake` | CMake cross toolchain file |
 | `trimui/deploy.sh` | Copies `work/dist/` (+ test tools) to the device |
 | `trimui/run.sh` | On-device launcher for the dev build (mirrors spruce's `run_ppsspp`) |
-| `trimui/devtools/` | On-device: `cpu.sh` (pin the CPU, all cores online), `circle.sh` (stutter test), `bench.sh` (frontend benchmark), `mkstate.sh` (make benchmark states), `dumps.sh` (render the frametests dumps with headless, to check whether a GPU bug workaround is needed). Host: `benchrun.sh` (run a bench and wait for it), `benchcmp.py`, `startup.py` (startup times from its logs), `profsum.py`, `jitprof_symbolize.py`, `dumpsrun.sh` (run `dumps.sh` and wait for it), `dumpscmp.py` |
+| `trimui/devtools/` | On-device: `cpu.sh` (pin the CPU, all cores online), `menu.sh` (close and reopen spruce's menu), `circle.sh` (stutter test), `bench.sh` (frontend benchmark), `mkstate.sh` (make benchmark states), `dumps.sh` (render the frametests dumps with headless, to check whether a GPU bug workaround is needed). Host: `benchrun.sh` (run a bench and wait for it), `benchcmp.py`, `startup.py` (startup times from its logs), `profsum.py`, `jitprof_symbolize.py`, `dumpsrun.sh` (run `dumps.sh` and wait for it), `dumpscmp.py` |
 | `trimui/probe/` | Small C probes: `vkprobe.c`, `sdltest.c`, `panmon.c` (see "Diagnosing"), `ballast.c` (hold the RAM at retail size) |
 | `trimui/dev/` | Measurement-only patches and scripts kept out of the code (profiling, timing logs, build variants) |
 | `trimui/spruce-configs/` | Suggested `ppsspp-<device>.ini` defaults for spruceOS (accurate settings, Vulkan), with a README |
@@ -112,6 +113,16 @@ All the changes are generic, guarded by platform or vendor, and written so they 
      shader compile race on the GE8300"), so they're left out of it. Other GE8300 drivers keep the lock.
 6. **MemArena: Keep the PSP's memory in /tmp when /dev/shm is too small for it**
    - Fixes homebrew that crashed with SIGBUS on spruce. Details are in "The PSP's memory and spruce's /dev/shm".
+7. **Display: Don't let frameskip skip everything a game draws**
+   - With auto frameskip and the PSP's CPU at 111 MHz (spruce's defaults here), Crash Tag Team Racing froze seconds
+     after loading a state, on both backends, and then ignored the home button and SIGTERM. It draws two frames
+     in one go and then flips twice, so the only flip that didn't skip came when there was nothing to draw.
+   - Settings that didn't freeze show as many frames as before. Two fixed skipped frames at 111 MHz show more
+     (7 instead of 5 a second).
+8. **Serializer: Compress savestates at zstd level 1**
+   - spruce's save-and-quit waits for the save. With a 38 MB state that took 10–12 s, and takes 2 s now, for a
+     file 9 % bigger. The power button's way ended 5 s after its SIGTERM, half of what spruce waits before it
+     kills the emulator; now it's under 1 s.
 
 Dropped in the upstream 2.0.1 merge, because upstream now does the same:
 - **The GE8300 GL copy fix** (`thin3d_gl.cpp`): the GE8300 lists `GL_EXT_copy_image` but has no
@@ -265,6 +276,24 @@ Moving the games made no measurable difference: GTA VCS -0.3 %, Crash Tag Team R
 0.0 %, inside the 1–2 % between runs (`docs/results/frontend-memory-in-tmp-2026-12-23.tsv`). The stutter test
 gave 95.5 % two-refresh frames on Vulkan and 93.3 % on GL, with none written to while on screen.
 
+### OpenGL runs in ES 2 mode
+
+The driver supports OpenGL ES 3.2, but its `eglGetProcAddress` returns NULL for all core functions (EGL 1.4 only
+promises extension functions). PPSSPP needs 104 of them for ES 3, so it falls back to ES 2, and always has here.
+Speed doesn't suffer, accuracy does. Of the 51 frametests dumps, which are hard on depth, 21 come out visibly
+different from the software renderer on OpenGL (over 2 % of the picture), and 7 on Vulkan
+(`docs/results/dumps-backend-accuracy-2026-12-23.tsv`). In Crash Tag Team Racing's hub, OpenGL leaves out the
+translucent disc in the bottom left corner: it lies just outside the near plane, and PPSSPP's ways to keep it
+need ES 3.
+
+`dev/gles3-core-functions.patch` takes the functions from `libGLESv2` instead. It isn't applied, because the
+result is mixed:
+- The disc is there, and 12 dumps are off instead of 21. But four get worse, and SOCOM Fireteam Bravo 3 goes from
+  right to 71 % off.
+- Games run slower: GTA VCS 3.8 %, Crash Tag Team Racing 1.6 %, Peace Walker 7.8 %
+  (`docs/results/frontend-gles3-trial-2026-12-23.tsv`). Rendering the dumps with an empty shader cache took 151 s
+  instead of 62 s.
+
 ### SDL3 `pvrfb` video driver (`trimui/sdl3/0001-video-add-pvrfb-driver.patch`)
 
 2.0 only supports SDL3, and SDL3 has no backend for an fbdev PowerVR blob. `pvrfb` is a small driver
@@ -291,7 +320,7 @@ cd /mnt/SDCARD/Emu/PSP/ppsspp2
 ./run.sh "/mnt/SDCARD/Roms/PSP/<game>.chd"          # add --graphics=gles3 for GL, -d for a debug log
 ```
 
-- `run.sh` logs to `/tmp/ppsspp2.log`, and pauses spruce's MainUI for the duration of the game.
+- `run.sh` logs to `/tmp/ppsspp2.log`, and closes spruce's menu while the game runs (`menu.sh`).
 - spruce's own launcher keeps running its own `PPSSPPSDL_TrimUI` until `deploy.sh --live`.
 
 **Always test with the CPU at spruce's PSP clock.** spruce runs PSP in "Performance" mode (1.8 GHz;
@@ -310,6 +339,8 @@ sh circle.sh mytest "/mnt/SDCARD/Roms/PSP/<game>.chd" /path/to/state.ppst vulkan
 
 It holds the left stick for about 20 s and reports how many refreshes each shown frame stayed up (a 30 fps
 game should show 2 every time) and how many frames were written to while on screen (should be about 0).
+- It uses a home of its own, with your settings but no savestates. With `AutoLoadSaveState` on (spruce's default),
+  PPSSPP loads the game's newest state in the home over the one it's given.
 - While the stick is held, `trimui_inputd` is stopped, so the pad's buttons don't respond. It sends the
   stick's real position whenever it changes, about every 16 ms for a stick that jitters at rest (the dev
   unit's left stick rests near +5000), and that replaces the injected one.
@@ -350,13 +381,41 @@ game should show 2 every time) and how many frames were written to while on scre
 - The gamepad is detected as "Xbox 360 Controller", the same as with SDL2, so the `controls-*.ini` keycodes
   are unchanged.
 - ALSA audio works.
-- spruce's own `run_ppsspp` path works: `SDL_VIDEODRIVER=mali` and `setalpha 0`, SIGUSR1 save-and-quit within
-  about 1 s, SIGUSR2 pause menu.
+- spruce's own `run_ppsspp` path works: `SDL_VIDEODRIVER=mali` and `setalpha 0`, SIGUSR1 save-and-quit (about 2 s
+  in GTA VCS), SIGUSR2 pause menu.
 - The binary needs at most `GLIBC_2.33`, and has no `GLIBCXX`/`CXXABI` dependencies.
+
+## Verified on a Brick Pro (1 GB, spruceOS 4.7.0, firmware 1.1.2)
+
+On 2026-12-23, with commit 8's build where not noted:
+
+- **Started by spruce's own launcher**, with spruce's config (OpenGL) and with the suggested one (Vulkan), GTA VCS
+  and Crash Tag Team Racing run. The home button's signal opens the pause menu, the game switcher's save-and-quit
+  takes 1.8–2.3 s, the power button's way ends 0.8 s after its SIGTERM, and the next start loads the save.
+- The seven pspautotests 3D demos render on both backends, at the panel's full width (1024x768).
+- **Same driver as the Smart Pro** (1.19@6345021), and no shader compile race: in ten runs of the 51 dumps, 14,309 of
+  15,120 pipelines compiled while another did, nothing crashed, and all 510 screenshots are the Smart Pro's
+  (`docs/results/dumps-brickpro-2026-12-23.tsv`; build `85a79d9531`).
+- **1 GB is enough** for these three games. PPSSPP peaked at 333 MB, at least 306 MB stayed available, and at most
+  1.6 MB went to swap (build `22ece812d6`, `docs/results/frontend-brickpro-2026-12-23.tsv`).
+- **Speed** is close to the Smart Pro's (same build and file):
+
+  | Speed, frames drawn a second | Suggested config (Vulkan) | The same on OpenGL | spruce's config |
+  |---|---|---|---|
+  | GTA VCS, street | 75 %, 22.6 | 75 %, 22.4 | 80 %, 13.5 |
+  | Crash Tag Team Racing, hub | 61 %, 36.6 | 63 %, 38.0 | 78 %, 11.7 |
+  | Peace Walker, first area | 80 %, 16.0 | 81 %, 16.2 | 82 %, 13.0 |
+
+  spruce's config runs the game a little faster by drawing far fewer frames.
+- **Temperature:** four minutes of GTA VCS without a break reached 62 °C, at 1.8 GHz throughout. The Brick Pro
+  throttles from 63 °C (the Smart Pro from 80 °C): an earlier run, while charging, reached 66 °C and dropped to
+  1.4 GHz.
+- **Stutter test:** no frame was written to while on screen in four runs, and 85–91 % of the frames stayed up for
+  two refreshes (`docs/results/circle-brickpro-2026-12-23.tsv`; build `85a79d9531`).
 
 ## Not yet verified / open
 
-- **Other devices** (Brick 1024x768, Zero28 640x480 portrait panel, Zero40, XU20 rotated 180):
+- **Other devices** (Brick 1024x768 like the Brick Pro, Zero28 640x480 portrait panel, Zero40, XU20 rotated 180):
   - pvrfb takes the size from fb0, and Vulkan uses the panel's native `VK_KHR_display` mode, so plain
     resolution changes should just work.
   - Rotation is left to PPSSPP's display layout, the same as 1.20.3. Not tested on hardware.
@@ -367,14 +426,14 @@ game should show 2 every time) and how many frames were written to while on scre
 - **First-time pipeline compiles** take 40–400 ms on the GE8300, causing one-off hitches until the game's
   Vulkan pipeline cache (`PSP/SYSTEM/CACHE/*.vkshadercache`) is warm.
 - **Other GE8300 drivers:** commit 5 matches driver build 6345021, the one on the Smart Pro dev unit (firmware
-  1.1.1). A device or firmware with another build keeps the lock and the slower Vulkan start until
-  `devtools/dumpsrun.sh` has checked that build.
+  1.1.1) and the Brick Pro (1.1.2). A device or firmware with another build keeps the lock and the slower Vulkan
+  start until `devtools/dumpsrun.sh` has checked that build.
 - **Heavy scenes run below full speed** at 1.8 GHz (above). Build flags were worth about 1.5 % (LTO, kept);
   the rest would take emulator-side optimisation (bounding-box culling, vertex decode, texture hashing are
   the biggest items at about 7 % each).
-- **Memory on 1 GB retail units:** the frontend's peak RSS is about 1.2 GB with the GPU's share. Held to
-  1 GB with `probe/ballast.c`, the heavy scenes swapped into zram. Not checked on a retail unit. Since 2.0.2,
-  a Vulkan framebuffer image that can't be allocated ends the process (`5ec73d5300`).
+- **OpenGL in ES 3 mode** needs the slowdown and the four worse dumps explained first ("OpenGL runs in ES 2 mode").
+- **Running out of GPU memory:** since 2.0.2, a Vulkan framebuffer image that can't be allocated ends the process
+  (`5ec73d5300`). Not seen on the 1 GB Brick Pro.
 - **MGS Peace Walker** needs START on its title screen; one dev unit had a dead START button, which looked
   like the game ignoring input. Not a PPSSPP problem.
 - `--jit-profile` segfaults on exit in the SDL frontend (see "Diagnosing").
@@ -393,9 +452,8 @@ game should show 2 every time) and how many frames were written to while on scre
   below are in `spruce-configs/` and in the release zip, with the one-line migration for existing users.
   - `GraphicsBackend = 3 (VULKAN)`. The shipped ones say `0 (OPENGL)`, and 2.0 honours that. GL remains the
     fallback, and spruce users with an existing `Saves/.config/ppsspp` keep whatever they had.
-  - `InternalResolution = 1`, `FrameSkip = 0`, `AutoFrameSkip = False`. spruce shipped 2x with auto
-    frameskip 2. On the test device these are already applied to the six `PPSSPPSDL_TrimUI` ini files, with
-    the originals kept as `*.ini.bak`.
+  - `InternalResolution = 1`, `FrameSkip = 0`, `AutoFrameSkip = False`. spruce ships 2x with auto frameskip 2 on
+    the TrimUI devices, which draws a third to four fifths of the frames (see "Verified on a Brick Pro").
   - `InflightFrames` (spruce ships 3) can stay. On GL, never use 1: it costs about 25% speed.
   - **`CPUSpeed = 0` and `SkipGPUReadbackMode = 0`** (accurate). Most shipped configs lock the PSP CPU at
     111 MHz and skip readbacks. Measured in the frontend: skipping readbacks gains nothing in any game tested,

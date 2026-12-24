@@ -87,9 +87,13 @@ percent each, so it would take several emulator-side optimisations together; tha
 
 ### Memory
 
-The frontend peaks at about 1.2 GB RSS (with the GPU's share of system RAM) in these scenes. Held to
-1 GB total with `probe/ballast.c` (a retail unit has about 940 MB after reservations), GTA VCS and Peace
-Walker swapped into zram, which costs CPU on the same cores. Not checked on a retail unit.
+The frontend peaks at 260–270 MB of RSS on OpenGL and 285–335 MB on Vulkan in these scenes. The `maxrss_kb` in
+results from before 2026-12-23 is four times too high: BusyBox's `time` takes the kernel's kilobytes for pages.
+`bench.sh` reads the peak from `/proc` now.
+
+On a 1 GB Brick Pro (975 MB after reservations), at least 306 MB stayed available and at most 1.6 MB was swapped out
+(`results/frontend-brickpro-2026-12-23.tsv`). On the 3 GB unit held to 1 GB with `probe/ballast.c`, GTA VCS and Peace
+Walker did swap into zram, so the ballast is stricter than the real thing.
 
 ## Not done
 

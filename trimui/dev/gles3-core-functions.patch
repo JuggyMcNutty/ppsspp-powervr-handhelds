@@ -1,0 +1,35 @@
+diff --git a/Common/GPU/OpenGL/gl3stub.c b/Common/GPU/OpenGL/gl3stub.c
+index 63139ccfc9..ce89ed2e07 100644
+--- a/Common/GPU/OpenGL/gl3stub.c
++++ b/Common/GPU/OpenGL/gl3stub.c
+@@ -22,8 +22,29 @@
+ #if !PPSSPP_PLATFORM(IOS) && !PPSSPP_PLATFORM(SWITCH)
+ #include "EGL/egl.h"
+ 
++#if PPSSPP_PLATFORM(LINUX) && !PPSSPP_PLATFORM(ANDROID)
++#include <dlfcn.h>
++
++// Before EGL 1.5, eglGetProcAddress() only has to know extension functions. PowerVR's fbdev driver (EGL 1.4, ES 3.2)
++// returns NULL for all the core ones, but its library exports them.
++static void *FindProc(const char *name) {
++    void *proc = (void *)eglGetProcAddress(name);
++    if (!proc) {
++        // By library, since a search of the whole process finds our own pointers, which have the same names.
++        void *lib = dlopen("libGLESv2.so.2", RTLD_NOW);
++        if (lib) {
++            proc = dlsym(lib, name);
++            dlclose(lib);
++        }
++    }
++    return proc;
++}
++#else
++#define FindProc(name) ((void *)eglGetProcAddress(name))
++#endif
++
+ GLboolean gl3stubInit() {
+-    #define FIND_PROC(s) s = (void*)eglGetProcAddress(#s)
++    #define FIND_PROC(s) s = FindProc(#s)
+     FIND_PROC(glReadBuffer);
+     FIND_PROC(glDrawRangeElements);
+     FIND_PROC(glTexImage3D);

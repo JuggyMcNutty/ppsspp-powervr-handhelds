@@ -1,0 +1,55 @@
+# How far each backend's picture of the 51 frametests dumps is from the software renderer's (made on a PC), Smart Pro, headless, 1x, 2026-12-23.
+# Values: % of the pixels more than 24 of 255 off in any channel, with both pictures blurred a little (5x5) so an edge one pixel over doesn't count.
+# vulkan, opengl: v2.0.2-31-g149928a3a6. opengl_es3: the same with dev/gles3-core-functions.patch. The dumps were picked for being hard on depth, so they're worse than games are on average.
+dump	vulkan	opengl	opengl_es3
+10755 Locoroco 2 Muimui house 2 UCUS98731_0001.ppdmp.zip	0.0	17.1	0.0
+10928 Project Diva teardrops DUMP.zip	0.0	0.0	0.0
+11216 Pursuit Force UCUS98703.ppdmp.zip	0.0	0.0	0.0
+11376 Flatout Water ULES00968dump.zip	3.6	3.9	3.9
+11399 Pursuit Force UCES00019.zip	0.0	0.0	0.0
+11578 Virtua Tennis pause menu ULES00126_0002.zip	0.3	0.6	0.3
+11928 ULUS10471_0001 OutRun 2006 Coast 2 Coast USA missing water.zip	8.4	75.5	82.3
+12058 LocoRoco Tropuca issue UCES01059_0001.zip	0.0	0.0	0.0
+13462 ULUS10515_0001 Elements missing when scoping in Valkyria Chronicles II.zip	4.0	4.0	4.0
+13462 Valkyria Chronicles recording.zip	1.3	4.8	4.9
+14146 GachiTora NPJH50409_0001.zip	0.0	0.0	0.0
+14168 WALL-E ULUS10350_0001.ppdmp.zip	0.0	0.1	0.0
+14746 ULES00276_0001 Street Riders Graphics flickering and other issues.zip	0.3	18.0	52.8
+15005 ULUS10537_0001 Dragon ball z tenkiachi Tag team outline vulkan bug.zip	0.4	2.1	0.4
+15071 UCUS98649_0002 SOCOM U.S Navy SEALs Tactical Strike NVG not work in the night.zip	4.6	5.1	4.6
+15799 ULUS10582_0001 Simulate Block Transfer Effects is broken in the latest build.zip	0.0	0.8	0.1
+15816 Boku no Natsuyasumi 4 issue UCJS10095.zip	0.0	0.0	0.0
+15826 hot pixel ULUS10298.zip	0.0	89.2	0.0
+15875 IL-2 Sturmovik - Birds of Prey ULUS10476.zip	0.2	15.1	15.1
+15923 UCES01184_0001 Lens flare effects.zip	20.2	24.2	20.1
+16131 Shinsengumi Bakumatsuden ULJM05561.zip	0.0	0.0	0.0
+16131 UCUS98668_0002 Resistance Retribution software renderer issues.zip	34.0	17.5	36.8
+16625 ULUS10450_0001 Silent Hill O SM missing lens flares in HW.zip	0.0	0.0	0.0
+16866 NBA 2K13 ULUS10598_0001.zip	0.1	0.1	0.1
+17033 NPJH50832_0001 Gods Eater Burst and God Eater 2 brightness issue in hardware.zip	1.6	1.6	1.6
+17061 Kidou Keisatsu Patlabor ULJS00026-BAD2.zip	0.4	0.4	0.4
+17397 Nova NPUZ00179_nova_culling.zip	0.0	0.0	0.0
+18941 ULJM05058_0001 Puyo Puyo Fever 2 broken image.zip	0.0	9.9	0.0
+19245 UCUS98716_0001 SOCOM Fireteam Bravo 3 Z-buffer glitch on character.zip	0.0	0.0	0.0
+19318 ULUS10285_0001 silent hill origin torch issue and gliches.zip	0.0	0.0	0.0
+19960 GTA clipping issue from issue ULET00417_0001.zip	0.0	0.0	0.0
+20104 Final Fantasy Zero NPJH50443_0001.zip	0.0	0.7	0.0
+20204 Beam 'em up NPUZ00087_0001.zip	0.0	0.0	0.0
+21283 UCUS98716_0001 SOCOM U.S Navy SEALS Fireteam Bravo 3 full screen effect issue.zip	0.0	0.0	71.4
+21391 Coded arms ULUS10019_0001.zip	0.3	0.3	0.3
+21763 Test Drive ULUS10249_0002.ppdmp.zip	0.5	0.8	0.5
+21776 Monster Hunter 3rd NPJB40001_0001.zip	0.0	0.0	0.0
+21780 Need for Speed Carbon ULUS10114_0001.zip	0.0	0.1	0.0
+21797 Taiko no Tatsujin NPJH50426_0002.zip	0.0	0.0	0.0
+23129 ULES01352_0003 Silent Hill Shattered Memories black flashlight shadows.zip	0.0	16.5	0.0
+23129 ULES01352_0005 Silent Hill Shattered Memories black flashlight shadows.zip	0.8	15.7	0.8
+6265 ULUS10450_0001 silent hill shattered memories the torch does not shine the road.zip	0.0	0.0	0.0
+6265 ULUS10450_0005 silent hill shattered memories the torch does not shine the road.zip	0.0	0.0	0.0
+6531 Frontier Gate Boost  NPJH50721_0001_D3D9.zip	0.0	9.3	0.0
+7663 ULUS10419_0002 Tenchu shadow assasins black screen on Android.zip	5.3	5.3	0.0
+7932 Hokuto no Ken Raoh Gaiden Ten ULJM05404_0001.zip	0.0	73.9	0.0
+9545 Shadow of destiny issue ULUS10459_0001.zip	0.0	6.3	0.0
+NBA 2K12 ULUS10585_0001.zip	0.3	0.3	0.3
+ULES00869_0001 Silent Hill Origins red otherworld 1.zip	0.0	0.0	0.0
+ULES00869_0015 Silent Hill Origins ladder shadow.zip	0.0	51.9	52.1
+ULES00869_0016 Silent Hill Origins elevator door shadow flicker.zip	0.0	57.9	56.4
