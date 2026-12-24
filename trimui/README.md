@@ -11,10 +11,9 @@ Hardware and OS:
 - Allwinner A133P, 4x Cortex-A53, PowerVR Rogue GE8300
 - TinaLinux, glibc 2.33, fbdev only (no KMS)
 
-Status, 2026-12-23: branch `trimui` is on upstream 2.0.2, tested on the Smart Pro and the Brick Pro (1 GB) but not
-released yet (the latest release, v2.0.1-trimui.2, is on 2.0.1). Both backends work on both devices. Use Vulkan:
-it's the default, its stutter in spruce's 1.20 builds is fixed, and it renders more accurately here than OpenGL
-("OpenGL runs in ES 2 mode"). Prebuilt binaries are on the
+Status, 2026-12-23: v2.0.2-trimui.1, on upstream 2.0.2. Tested on the Smart Pro and the Brick Pro (1 GB), where both
+backends work. Use Vulkan: it's the default, its stutter in spruce's 1.20 builds is fixed, and it renders more
+accurately here than OpenGL ("OpenGL runs in ES 2 mode"). Prebuilt binaries are on the
 [releases page](https://github.com/JuggyMcNutty/ppsspp-powervr-handhelds/releases).
 
 The deliverable has two parts:
