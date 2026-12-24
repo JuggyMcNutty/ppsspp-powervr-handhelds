@@ -18,9 +18,9 @@ set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
 set(ENV{PKG_CONFIG_SYSROOT_DIR} "${CMAKE_SYSROOT}")
 set(ENV{PKG_CONFIG_LIBDIR} "${CMAKE_SYSROOT}/usr/lib/pkgconfig:${CMAKE_SYSROOT}/usr/share/pkgconfig")
 set(ENV{PKG_CONFIG_PATH} "")
-# A133P: 4x Cortex-A53
-set(CMAKE_C_FLAGS_INIT "-mcpu=cortex-a53")
-set(CMAKE_CXX_FLAGS_INIT "-mcpu=cortex-a53")
+# A133P: 4x Cortex-A53. SDL's asserts name their source file: without the build machine's path to it.
+set(CMAKE_C_FLAGS_INIT "-mcpu=cortex-a53 -ffile-prefix-map=${_cache}/=")
+set(CMAKE_CXX_FLAGS_INIT "-mcpu=cortex-a53 -ffile-prefix-map=${_cache}/=")
 # The PVR blobs pull in more blobs; they are resolved on the device.
 set(CMAKE_EXE_LINKER_FLAGS_INIT "-Wl,-rpath-link,${CMAKE_SYSROOT}/usr/lib -Wl,--allow-shlib-undefined")
 # The plugin-aware archiver, so LTO objects in static libraries keep their symbol tables.

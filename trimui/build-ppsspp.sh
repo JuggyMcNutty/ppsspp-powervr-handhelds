@@ -58,6 +58,7 @@ if [ ! -f "$PREFIX/lib/libSDL3.a" ]; then
 	"$TRIMUI/build-sdl3.sh"
 fi
 
+# -ffile-prefix-map: log lines and asserts name their source file, without the build machine's path to it.
 LTO_CMAKE=$([ "$LTO" = 1 ] && echo ON || echo OFF)
 # Reconfigure when asked, for variants, and when an existing tree was configured with another LTO setting.
 if [ ! -f "$B/build.ninja" ] || [ "${RECONFIGURE:-0}" = 1 ] || [ -n "$VARIANT" ] ||
@@ -66,8 +67,8 @@ if [ ! -f "$B/build.ninja" ] || [ "${RECONFIGURE:-0}" = 1 ] || [ -n "$VARIANT" ]
 	cmake -S "$SRC" -B "$B" -G Ninja \
 		-DCMAKE_TOOLCHAIN_FILE="$TRIMUI/toolchain.cmake" \
 		-DCMAKE_BUILD_TYPE="$BUILD_TYPE" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
-		-DCMAKE_C_FLAGS="$OPT -ffunction-sections -fdata-sections $EXTRA_CFLAGS" \
-		-DCMAKE_CXX_FLAGS="$OPT -ffunction-sections -fdata-sections $EXTRA_CFLAGS" \
+		-DCMAKE_C_FLAGS="$OPT -ffunction-sections -fdata-sections -ffile-prefix-map=$SRC/= $EXTRA_CFLAGS" \
+		-DCMAKE_CXX_FLAGS="$OPT -ffunction-sections -fdata-sections -ffile-prefix-map=$SRC/= $EXTRA_CFLAGS" \
 		-DCMAKE_C_FLAGS_RELEASE="-DNDEBUG" -DCMAKE_CXX_FLAGS_RELEASE="-DNDEBUG" \
 		-DCMAKE_EXE_LINKER_FLAGS="-Wl,--gc-sections -static-libstdc++ -static-libgcc $EXTRA_LDFLAGS" \
 		-DCMAKE_INTERPROCEDURAL_OPTIMIZATION="$LTO_CMAKE" \
