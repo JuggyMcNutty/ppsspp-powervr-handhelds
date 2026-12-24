@@ -18,11 +18,13 @@ in `../README.md`.
 
 ## Installing
 
-- **New installs:** replace the files in `Emu/PSP/default_configs/SYSTEM/`. spruceOS copies that folder to
-  `Saves/.config/ppsspp/PSP` only when it doesn't exist yet.
+- **New installs:** replace the files in `Emu/PSP/default_configs/SYSTEM/`. spruceOS copies each one to
+  `Saves/.config/ppsspp/PSP/SYSTEM/` when it's missing there (before 4.6.0, only when the whole `PSP` folder is).
 - **Existing installs** keep `Saves/.config/ppsspp/PSP/SYSTEM/ppsspp-$PLATFORM.ini`, which
-  `load_ppsspp_configs` copies to `ppsspp.ini` on every launch. To move them over without touching their
-  other settings, spruceOS can run this once (for example from `load_ppsspp_configs`):
+  `load_ppsspp_configs` copies to `ppsspp.ini` on every launch. On spruceOS 4.6.0 and later, delete that file and
+  the next start gets the suggested one. That resets PPSSPP's other settings, but not the controls, saves or
+  savestates. To move everyone over without touching their other settings, spruceOS can run this once (for example
+  from `load_ppsspp_configs`):
 
   ```sh
   sed -i -e 's/^CPUSpeed = 111$/CPUSpeed = 0/' \

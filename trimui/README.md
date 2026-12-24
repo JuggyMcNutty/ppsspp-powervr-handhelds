@@ -443,7 +443,8 @@ On 2026-12-23, with commit 8's build where not noted:
 ## For spruceOS integration
 
 - **Binary and assets:** replace `Emu/PSP/PPSSPPSDL_TrimUI` and `Emu/PSP/assets/` with the release zip's (or
-  `work/dist/`). No other files are needed.
+  `work/dist/`). No other files are needed. A full spruceOS update deletes `Emu/PSP` first
+  (`App/-Updater/delete_files.sh`), so they have to be installed again after it.
 - **`ppsspp_functions.sh` works unchanged.** `SDL_VIDEODRIVER=mali` and `setalpha 0` are harmless but no
   longer needed.
 - **Never run PSP on the "Smart" CPU governor.** Keep `config.json`'s PSP mode at "Performance" (or
@@ -460,7 +461,7 @@ On 2026-12-23, with commit 8's build where not noted:
     and the 111 MHz lock gains nothing in GTA VCS or Peace Walker, while in Crash Tag Team Racing it halves
     the game's own frame rate (about 23 fps instead of 40). The accurate values cost nothing and break
     nothing.
-  - spruce copies `default_configs` only on a fresh install, then keeps `Saves/.config/ppsspp/PSP/SYSTEM/
-    ppsspp-$PLATFORM.ini`. To move existing users to the accurate values, `load_ppsspp_configs` needs a
-    one-time `sed` on those two keys.
+  - spruce copies a default config only when the player has none yet (before 4.6.0, only on a fresh install), then
+    keeps `Saves/.config/ppsspp/PSP/SYSTEM/ppsspp-$PLATFORM.ini`. How to move existing users over is in
+    `spruce-configs/README.md`.
 - **`PSP_BIN` stays `PPSSPPSDL_TrimUI`**, so `button_actions.sh`'s `killall -USR1/-USR2` keep working.
